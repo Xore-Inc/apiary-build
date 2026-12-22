@@ -109,7 +109,7 @@ else
   trap 'rm -rf "$work"' EXIT
   curl -sfL -o "$work/$asset" \
     "https://github.com/aquasecurity/trivy/releases/download/v${version}/${asset}"
-  echo "${checksum}  ${work}/${asset}" | sha256sum -c -
+  echo "${checksum}  ${work}/${asset}" | sha256sum -c --quiet -
   rm -rf -- "$bindir"
   mkdir -p -- "$bindir"
   tar -xzf "$work/$asset" -C "$bindir" trivy

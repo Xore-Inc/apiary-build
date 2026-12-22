@@ -187,7 +187,7 @@ jobs:
   gate:
     name: Base images gate
     needs: [plan, build, upstream]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

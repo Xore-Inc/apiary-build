@@ -57,7 +57,7 @@ jobs:
   gate:
     name: CI gate
     needs: [gates, main-green, tests, images]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
