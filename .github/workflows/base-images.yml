@@ -66,7 +66,9 @@ jobs:
   build:
     name: base-${{ matrix.dir }}
     needs: plan
-    if: needs.plan.outputs.any == 'true'
+    # APIARY still publishes these images. Setting the repository variable PUBLISH_BASE_IMAGES to
+    # true moves that here; never let two repositories publish the same tag.
+    if: needs.plan.outputs.any == 'true' && (github.event_name == 'pull_request' || vars.PUBLISH_BASE_IMAGES == 'true')
     runs-on: ubuntu-latest
     # The zeek definition compiles Node.js and zeek (APIARY-4572); every other row is minutes.
     timeout-minutes: 240
