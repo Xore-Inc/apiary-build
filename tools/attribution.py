@@ -40,6 +40,8 @@ import json
 import os
 import re
 import sys
+import time
+import urllib.error
 import urllib.request
 from typing import Any
 
@@ -99,8 +101,14 @@ def _api(url: str, token: str) -> Any:
     req = urllib.request.Request(
         url, headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
     )
-    with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 -- fixed GitHub API host
-        return json.load(resp)
+    for wait in (5, 20, None):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:  # noqa: S310 -- fixed GitHub API host
+                return json.load(resp)
+        except urllib.error.HTTPError as err:
+            if err.code < 500 or wait is None:
+                raise
+        time.sleep(wait)
 
 
 def commit_text(commit: dict) -> str:
