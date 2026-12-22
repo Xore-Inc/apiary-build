@@ -71,6 +71,8 @@ A `stack.yml` outside `stacks/<name>/` names its stack with a top-level `x-apiar
 
 `base-images/images.yml` lists them. The workflow checks every day at 02:20 UTC and rebuilds an image when its Dockerfile changed, its upstream tag moved, or a fixable critical or high vulnerability was published. An image that is still vulnerable after the rebuild fails its row.
 
+APIARY still publishes these images. The repository variable `PUBLISH_BASE_IMAGES=true` moves that here at the hand-over; until then this repository only plans and tests them.
+
 Each repository moves its own pins with `reuse-base-pins.yml`, on a schedule after that build.
 
 ## History

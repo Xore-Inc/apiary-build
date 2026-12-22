@@ -27,6 +27,7 @@ def test_a_clean_repository_passes(repo, monkeypatch):
         ("a.txt", "https://user:" + "pass@host.org/"),
         ("x/.env", "A=1"),
         ("trace.pcap", "x"),
+        ("__pycache__/a.cpython-315.pyc", "x"),
     ],
 )
 def test_each_kind_is_found(repo, monkeypatch, capsys, path, text):
