@@ -19,6 +19,8 @@ env:
 jobs:
   pins:
     name: Base image pins
+    # This job can push and runs the caller's own command, so it never runs for a pull request.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
