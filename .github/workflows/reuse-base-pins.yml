@@ -1,0 +1,47 @@
+name: Base image pins (reusable)
+
+# Points every pinned ghcr.io/xore-inc/base-* image of the calling repository at the digest its
+# tag has now and pushes the change as a branch. Call it on a schedule, after the daily build of
+# the base images (02:20 UTC). The caller grants contents: write.
+on:
+  workflow_call:
+    inputs:
+      render:
+        description: Command that rewrites the generated files, platform.json among them
+        type: string
+        default: ""
+
+permissions: {}
+
+env:
+  TOOLS: .apiary-build/tools
+
+jobs:
+  pins:
+    name: Base image pins
+    # This job can push and runs the caller's own command, so it never runs for a pull request.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Xore-Inc/apiary-build
+          ref: ${{ job.workflow_sha }}
+          path: .apiary-build
+          persist-credentials: false
+      - name: Move the pins
+        env:
+          RENDER: ${{ inputs.render }}
+        run: |
+          set -euo pipefail
+          echo .apiary-build >>.git/info/exclude
+          "$TOOLS/ci-retry.sh" -- python3 -m pip install -q pyyaml
+          python3 "$TOOLS/images.py" base
+          "$TOOLS/render.sh"
+          "$TOOLS/push-bump.sh" base "chore(images): newest base images"

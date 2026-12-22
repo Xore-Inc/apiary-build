@@ -1,9 +1,7 @@
-# Derived base images (#3923). One row per directory under base-images/.
-# Each builds ghcr.io/xore-inc/base-<name>:<tag> from the upstream ref pinned in
-# its Dockerfile, with the distribution's package fixes applied. Consumers pin
-# the derived image by digest; scripts/base-images.py re-points every consumer
-# ref of `upstream` (any digest) and of the derived image to the new digest.
-# See docs/CI-CD.md ("Derived base images").
+# Derived base images. One row per directory. Each builds
+# ghcr.io/xore-inc/base-<name>:<tag> from the upstream reference pinned in its Dockerfile, with
+# the distribution's package fixes applied. Consumers pin the result by digest. README.md
+# ("Base images") describes the loop.
 images:
   - dir: alpine-3.25
     name: alpine

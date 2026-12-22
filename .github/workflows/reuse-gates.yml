@@ -1,0 +1,104 @@
+name: Gates (reusable)
+
+# The checks every repository has: no assistant attribution, no secrets, clean scripts and
+# workflows, and a current platform.json. The caller grants contents: read, pull-requests: read.
+on:
+  workflow_call:
+    inputs:
+      render:
+        description: Command that rewrites the generated files, platform.json among them
+        type: string
+        default: ""
+
+permissions: {}
+
+env:
+  TOOLS: .apiary-build/tools
+
+jobs:
+  safety:
+    name: Public repository safety
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Xore-Inc/apiary-build
+          ref: ${{ job.workflow_sha }}
+          path: .apiary-build
+          persist-credentials: false
+      - name: No assistant attribution
+        if: github.event_name == 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 "$TOOLS/attribution.py"
+      - name: No secrets, deployment values or private files
+        if: ${{ !cancelled() }}
+        run: |
+          "$TOOLS/ci-retry.sh" -- python3 -m pip install -q pyyaml
+          python3 "$TOOLS/safety.py" files
+      - name: No secret in any commit
+        if: ${{ !cancelled() }}
+        run: python3 "$TOOLS/safety.py" history --binary "$("$TOOLS/install-gitleaks.sh" --print-path)"
+
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Xore-Inc/apiary-build
+          ref: ${{ job.workflow_sha }}
+          path: .apiary-build
+          persist-credentials: false
+      - name: Install the linters
+        run: |
+          "$TOOLS/install-lint.sh" "$RUNNER_TEMP/lint"
+          "$TOOLS/ci-retry.sh" -- python3 -m pip install -q --require-hashes -r "$TOOLS/requirements-lint.txt"
+          "$TOOLS/ci-retry.sh" -- python3 -m pip install -q pyyaml
+          echo "$RUNNER_TEMP/lint" >>"$GITHUB_PATH"
+      - name: Workflows (actionlint)
+        env:
+          SHELLCHECK_OPTS: -S warning
+        run: actionlint -color
+      - name: Shell format (shfmt)
+        if: ${{ !cancelled() }}
+        run: |
+          [ -n "$(git ls-files '*.sh')" ] || exit 0
+          "$TOOLS/shell-format.sh"
+      - name: Shell scripts (ShellCheck)
+        if: ${{ !cancelled() }}
+        run: git ls-files -z '*.sh' ':!:**/vendor/**' | xargs -0r grep -lZE '^#!.*\b(sh|bash)\b' | xargs -0r shellcheck -S warning
+      - name: Python (ruff)
+        if: ${{ !cancelled() }}
+        run: |
+          [ -n "$(git ls-files '*.py')" ] || exit 0
+          ruff check --output-format=github --extend-exclude .apiary-build .
+          ruff format --check --diff --exclude .apiary-build .
+      - name: Dockerfiles (hadolint)
+        if: ${{ !cancelled() }}
+        run: |
+          config="$TOOLS/../.hadolint.yaml"
+          [ ! -f .hadolint.yaml ] || config=.hadolint.yaml
+          git ls-files -z | grep -zE '(^|/)(Dockerfile|Containerfile)[^/]*$' | grep -zv /vendor/ | xargs -0r hadolint --config "$config"
+      - name: Generated files are current
+        if: ${{ !cancelled() }}
+        env:
+          RENDER: ${{ inputs.render }}
+        run: |
+          set -euo pipefail
+          "$TOOLS/render.sh"
+          git diff --exit-code || { echo "::error::generated files are out of date"; exit 1; }

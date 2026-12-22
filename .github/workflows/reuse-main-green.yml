@@ -1,0 +1,34 @@
+name: Main is green (reusable)
+
+# Stops a pull request while a named workflow is red on main. The label fixes-main lets the
+# pull request through that repairs it. The caller grants actions: read, contents: read.
+on:
+  workflow_call:
+    inputs:
+      workflows:
+        description: Workflow files to read, separated by spaces
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  main:
+    name: Main is green
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Xore-Inc/apiary-build
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOWS: ${{ inputs.workflows }}
+        run: |
+          read -ra files <<<"$WORKFLOWS"
+          python3 tools/main_green.py "${files[@]}"
