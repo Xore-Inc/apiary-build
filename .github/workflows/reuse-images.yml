@@ -182,11 +182,7 @@ jobs:
           "$TOOLS/ci-retry.sh" -- python3 -m pip install -q pyyaml
           python3 "$TOOLS/images.py" collect --out "$RUNNER_TEMP/digests.json"
           python3 "$TOOLS/images.py" pin "$RUNNER_TEMP/digests.json"
-          # Only an image this repository's own workflow built may be pinned.
-          git diff -U0 | grep -E '^\+[^+]' | grep -oE 'ghcr\.io/xore-inc/[a-z0-9._-]+@sha256:[0-9a-f]{64}' | sort -u |
-            while read -r image; do
-              "$TOOLS/ci-retry.sh" -- gh attestation verify "oci://$image" --repo "$GITHUB_REPOSITORY" --signer-repo Xore-Inc/apiary-build
-            done
+          "$TOOLS/verify-pins.sh"
           "$TOOLS/render.sh"
           "$TOOLS/push-bump.sh" images "chore(images): pin the images built from ${GITHUB_SHA::12}"
 
