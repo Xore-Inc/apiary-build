@@ -1,4 +1,6 @@
+import io
 import sys
+import urllib.error
 
 import attribution
 import main_green
@@ -27,6 +29,7 @@ def test_a_clean_repository_passes(repo, monkeypatch):
         ("a.txt", "https://user:" + "pass@host.org/"),
         ("x/.env", "A=1"),
         ("trace.pcap", "x"),
+        ("__pycache__/a.cpython-315.pyc", "x"),
     ],
 )
 def test_each_kind_is_found(repo, monkeypatch, capsys, path, text):
@@ -50,6 +53,26 @@ def test_attribution_finds_trailers_and_leaves_prose_alone():
     trailer = "Co-authored-by: " + "Claude <x@example.test>"
     assert attribution.findings(trailer)
     assert not attribution.findings("The Claude API answers with a stream.")
+
+
+def test_attribution_repeats_a_server_error_but_not_a_refusal(monkeypatch):
+    answers = []
+
+    def urlopen(req, timeout):
+        code = answers.pop(0)
+        if code != 200:
+            raise urllib.error.HTTPError(req.full_url, code, "x", {}, None)
+        return io.BytesIO(b"[1]")
+
+    monkeypatch.setattr(attribution.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(attribution.time, "sleep", lambda seconds: None)
+    answers[:] = [503, 200]
+    assert attribution._api("https://api.example.test", "t") == [1]
+    for codes in ([404, 200], [503, 503, 503, 200]):
+        answers[:] = codes
+        with pytest.raises(urllib.error.HTTPError):
+            attribution._api("https://api.example.test", "t")
+        assert answers == [200]
 
 
 @pytest.mark.parametrize(

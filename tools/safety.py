@@ -93,6 +93,8 @@ def scan_files(rules: dict[str, str]) -> tuple[list[str], set[str], int]:
         found: list[tuple[int, str]] = []
         if Path(path).suffix.lower() in PRIVATE:
             found.append((0, "private or captured binary"))
+        if Path(path).suffix in {".pyc", ".pyo"}:
+            found.append((0, "compiled Python, which .gitignore should cover"))
         if Path(path).name == ".env":
             found.append((0, "a deployment .env file"))
         try:
