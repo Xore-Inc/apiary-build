@@ -84,6 +84,26 @@ def test_pin_moves_only_known_images(repo):
     assert Path("c/stack.yml").read_text() == other
 
 
+def test_base_covers_scripts_and_leaves_records_tests_and_docs_alone():
+    used = [
+        "Dockerfile",
+        "a/Dockerfile.api",
+        "a/stack.yml",
+        "a/queue.py",
+        "a/x.sh",
+        "a/.env.example",
+    ]
+    kept = [
+        "docs/a.yml",
+        "a/tests/x.py",
+        "test/x.sh",
+        "a/vendor/Dockerfile",
+        "a/models.json",
+        "a.md",
+    ]
+    assert [p for p in used + kept if images.BASE_FILES.search(p)] == used
+
+
 def test_base_moves_every_pinned_base_image(repo, monkeypatch):
     repo(files())
     monkeypatch.setattr(sys, "argv", ["images.py", "base"])

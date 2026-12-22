@@ -142,7 +142,7 @@ def changed_since(rows: list[dict], rev: str) -> list[dict]:
 def cmd_plan(rows: list[dict], args) -> int:
     """A definition is rebuilt when any of these holds (reason on stderr):
 
-    forced          workflow_dispatch with force
+    forced          workflow_dispatch with force, or with the name of this one definition
     changed         a pull_request changes the definition (build check; every
                     other definition is left out, --changed-since)
     definition      the published image was built from a different Dockerfile
@@ -155,12 +155,14 @@ def cmd_plan(rows: list[dict], args) -> int:
     """
     if args.changed_since:
         rows = changed_since(rows, args.changed_since)
+    if args.only:
+        rows = [by_dir(rows, args.only)]
     plan = []
     for row in rows:
         pinned = pinned_from(row).split("@", 1)[1]
         current = resolve_digest(row["upstream"])
         reasons = []
-        if args.force:
+        if args.force or args.only:
             reasons.append("forced")
         if args.changed_since:
             reasons.append("changed")
@@ -227,6 +229,7 @@ def main(argv: list[str] | None = None) -> int:
     pl = sub.add_parser("plan")
     pl.add_argument("--force", action="store_true")
     pl.add_argument("--changed-since", metavar="REV")
+    pl.add_argument("--only", metavar="DIR", help="rebuild this one definition")
     h = sub.add_parser("definition-hash")
     h.add_argument("dir")
     args = p.parse_args(argv)

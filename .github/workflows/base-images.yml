@@ -17,6 +17,10 @@ on:
         description: Rebuild every definition, not only those with a reason
         type: boolean
         default: false
+      only:
+        description: Rebuild this one definition (a folder in base-images/), with or without a reason
+        type: string
+        default: ""
   push:
     branches: [main]
     paths:
@@ -55,11 +59,12 @@ jobs:
         id: plan
         env:
           FLAGS: ${{ github.event_name == 'pull_request' && '--changed-since HEAD^1' || inputs.force && '--force' || '' }}
+          ONLY: ${{ inputs.only }}
         run: |
           set -euo pipefail
           python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
           # shellcheck disable=SC2086 # FLAGS is empty or one flag with its value
-          plan=$(python3 tools/base_images.py plan $FLAGS)
+          plan=$(python3 tools/base_images.py plan $FLAGS ${ONLY:+--only "$ONLY"})
           echo "build=$plan" >>"$GITHUB_OUTPUT"
           if [ "$plan" = "[]" ]; then echo "any=false" >>"$GITHUB_OUTPUT"; else echo "any=true" >>"$GITHUB_OUTPUT"; fi
 
@@ -115,9 +120,8 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           load: ${{ github.event_name == 'pull_request' }}
           provenance: false
-          tags: |
-            ${{ matrix.image }}:${{ matrix.tag }}
-            ${{ matrix.image }}:${{ matrix.tag }}-${{ github.run_id }}
+          # The plain tag follows once the scan is clean: the other repositories pin what it names.
+          tags: ${{ matrix.image }}:${{ matrix.tag }}${{ github.event_name != 'pull_request' && format('-{0}', github.run_id) || '' }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -138,10 +142,21 @@ jobs:
       - name: Digest-bound SBOM
         if: github.event_name != 'pull_request'
         env:
-          REF: ${{ matrix.image }}:${{ matrix.tag }}@${{ steps.build.outputs.digest }}
+          REF: ${{ matrix.image }}@${{ steps.build.outputs.digest }}
         run: |
           mkdir -p "$RUNNER_TEMP/out"
           tools/generate-image-sbom.sh --image "$REF" --out "$RUNNER_TEMP/out/${{ matrix.dir }}.sbom.json"
+      - name: Move the tag to the clean image
+        if: github.event_name != 'pull_request'
+        env:
+          IMAGE: ${{ matrix.image }}
+          TAG: ${{ matrix.tag }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create --prefer-index=false -t "$IMAGE:$TAG" "$IMAGE@$DIGEST"
+          now=$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{json .Manifest}}' | jq -r .digest)
+          [ "$now" = "$DIGEST" ] || { echo "::error::$IMAGE:$TAG is $now, not $DIGEST"; exit 1; }
       - name: Record the digest
         if: github.event_name != 'pull_request'
         env:

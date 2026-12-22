@@ -43,7 +43,12 @@ DIGEST = r"sha256:[0-9a-f]{64}"
 KEYS = {"image", "context", "dockerfile", "stamp", "smoke", "findings"}
 PINS = re.compile(rf"{re.escape(REGISTRY)}/(?P<name>[a-z0-9._-]+)(?P<tag>:[\w.-]+)?@{DIGEST}")
 PIN_FILES = re.compile(r"\.(ya?ml|json)$")
-BASE_FILES = re.compile(r"(^|/)(Dockerfile|Containerfile)[^/]*$|\.(ya?ml|json|sh|service)$")
+# Where a base image is used. Not JSON: the render command rewrites generated files, and the
+# rest (approved models, benchmark records) states facts that a bump must not change.
+BASE_FILES = re.compile(
+    r"^(?!docs/|(?:.*/)?(?:tests?|vendor)/)"
+    r"(?:.*/)?(?:(?:Dockerfile|Containerfile)[^/]*|[^/]*(?:\.(?:ya?ml|sh|service|py)|\.env\.example))$"
+)
 
 
 def git(*args: str) -> str:
@@ -183,7 +188,7 @@ def pin(args) -> int:
 def base(args) -> int:
     pinned = set()
     for path in git("ls-files").splitlines():
-        if BASE_FILES.search(path) and "/vendor/" not in path and Path(path).is_file():
+        if BASE_FILES.search(path) and Path(path).is_file():
             for m in PINS.finditer(Path(path).read_text(errors="replace")):
                 if m["name"].startswith("base-") and m["tag"]:
                     pinned.add(f"{REGISTRY}/{m['name']}{m['tag']}")

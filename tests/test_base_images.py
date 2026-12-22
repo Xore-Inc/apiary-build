@@ -43,6 +43,12 @@ def test_nothing_to_do_builds_nothing(tree, capsys):
     assert set(plan(capsys, "--force")) == {"alpine-3.25", "go-1"}
 
 
+def test_one_definition_can_be_rebuilt_by_name(tree, capsys):
+    assert plan(capsys, "--only", "go-1") == {"go-1": "forced"}
+    with pytest.raises(SystemExit):
+        plan(capsys, "--only", "go-2")
+
+
 def test_each_reason_rebuilds(tree, capsys, monkeypatch):
     monkeypatch.setattr(base_images, "resolve_digest", lambda ref: B if "golang" in ref else A)
     assert plan(capsys) == {"go-1": "upstream (aaaaaaaaaaaa -> bbbbbbbbbbbb)"}

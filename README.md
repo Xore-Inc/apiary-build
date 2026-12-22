@@ -69,7 +69,7 @@ A `stack.yml` outside `stacks/<name>/` names its stack with a top-level `x-apiar
 
 ## Base images
 
-`base-images/images.yml` lists them. The workflow checks every day at 02:20 UTC and rebuilds an image when its Dockerfile changed, its upstream tag moved, or a fixable critical or high vulnerability was published. An image that is still vulnerable after the rebuild fails its row.
+`base-images/images.yml` lists them. The workflow checks every day at 02:20 UTC and rebuilds an image when its Dockerfile changed, its upstream tag moved, or a fixable critical or high vulnerability was published. An image that is still vulnerable after the rebuild fails its row and keeps its tag on the previous image, so no repository pins it. `gh workflow run base-images.yml -f only=<folder>` rebuilds one image.
 
 APIARY still publishes these images. The repository variable `PUBLISH_BASE_IMAGES=true` moves that here at the hand-over; until then this repository only plans and tests them.
 
