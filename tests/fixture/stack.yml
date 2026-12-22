@@ -1,4 +1,4 @@
 # Not deployed: the pin the shared workflow moves when it tests itself.
 services:
   selftest:
-    image: ghcr.io/xore-inc/honeypot-build-selftest@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    image: ghcr.io/xore-inc/honeypot-build-selftest@sha256:3f240266e24f0d105c376429ee1e2682b67ed1e641c8c90fbff98df1568f9be3
