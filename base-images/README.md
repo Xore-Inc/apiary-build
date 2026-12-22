@@ -1,0 +1,13 @@
+# Base images: where they differ from upstream
+
+Every definition is the upstream image, pinned by digest, plus the fixes its distribution already ships (`apk`, `apt-get` or `dnf` upgrade; `pip` and `npm` upgrade themselves in the Python and Node images). Three definitions go further, because upstream ships vulnerable parts that a package upgrade does not touch. The applications themselves are kept as shipped.
+
+| Image | What is rebuilt | Look at it again when |
+|---|---|---|
+| `arkime` | `geoipupdate` (v7) with the current Go; the bundled npm and the flagged node modules are updated in place. `tar` inside `node-gyp` stays as upstream, because the fix is a major release that `node-gyp` rejects. | a `node-gyp` release accepts tar 8 |
+| `zeek` | Debian's `python3-git` becomes GitPython from PyPI. Zeek links against libnode, and Debian only ships nodejs 20, so Node.js 22 is compiled as a shared libnode (pinned by checksum) and the same Zeek release is built against it with the official image's flags. This row takes about an hour. | Node 22 has a security release (`NODE_VERSION`, `NODE_SHA256`), or Zeek moves to a newer libnode |
+| `oauth2-proxy` | The same release is built from source with the current Go and fixed `x/net` and `go-jose`, with upstream's build flags and version string. | a release comes out that is built with a fixed Go |
+
+The smoke tests in these Dockerfiles run at build time.
+
+**A new definition:** add the folder and its row in `images.yml`, merge, and wait for the first publish. Then change `FROM upstream:tag@...` to `FROM ghcr.io/xore-inc/base-<name>:<tag>@...` in the repositories that use it. The re-pin only moves digests of images that are already pinned under this name.
