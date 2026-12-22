@@ -114,13 +114,13 @@ jobs:
           ACCEPTED: ${{ matrix.findings }}
         run: |
           set -euo pipefail
-          "$TOOLS/install-trivy.sh"
+          trivy=$("$TOOLS/install-trivy.sh" --print-path)
           code=1
           if [ -n "$ACCEPTED" ]; then
             code=0
             echo "::warning::findings in this image don't fail the build: $ACCEPTED"
           fi
-          trivy image --quiet --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed --exit-code "$code" "$IMAGE"
+          "$trivy" image --quiet --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed --exit-code "$code" "$IMAGE"
       - name: Publish what was tested
         if: github.event_name != 'pull_request'
         id: push
