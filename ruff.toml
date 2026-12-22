@@ -1,0 +1,12 @@
+target-version = "py311"
+line-length = 100
+
+[lint]
+select = ["F", "E", "W", "I", "B", "UP", "C4", "PIE", "S"]
+# S603/S607: the tools start git, docker and gh by name, never with untrusted arguments.
+# S310: attribution.py talks to the GitHub API address the runner gives it.
+# UP031: the ported scripts keep their format strings.
+ignore = ["E501", "S310", "S603", "S607", "UP031"]
+
+[lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S108"]

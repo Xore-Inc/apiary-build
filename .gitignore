@@ -1,0 +1,4 @@
+__pycache__/
+.apiary-build/
+.pytest_cache/
+.ruff_cache/

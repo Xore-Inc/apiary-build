@@ -1,0 +1,7 @@
+# The images of this repository (see README.md, "Images"). The base images have their own
+# list, base-images/images.yml. This one row lets the shared workflow test itself.
+images:
+  - image: build-selftest
+    context: tests/fixture/image
+    stamp: true
+    smoke: tests/fixture/smoke.sh

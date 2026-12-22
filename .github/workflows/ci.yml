@@ -1,0 +1,68 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, reopened, synchronize, edited, labeled, unlabeled]
+  schedule:
+    - cron: "17 5 * * 1"
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gates:
+    uses: ./.github/workflows/reuse-gates.yml
+    permissions:
+      contents: read
+      pull-requests: read
+
+  main-green:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/reuse-main-green.yml
+    permissions:
+      actions: read
+      contents: read
+    with:
+      workflows: ci.yml base-images.yml
+
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          tools/ci-retry.sh -- python3 -m pip install -q pyyaml pytest
+          python3 -m pytest -q tests
+
+  # The image workflow runs on itself: tests/fixture is a tiny image that is built and never
+  # published from a pull request.
+  images:
+    uses: ./.github/workflows/reuse-images.yml
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+
+  gate:
+    name: CI gate
+    needs: [gates, main-green, tests, images]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "gates, main-green, tests, images: $RESULTS"
+          case " $RESULTS " in *failure* | *cancelled*) exit 1 ;; esac

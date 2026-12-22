@@ -1,0 +1,78 @@
+# apiary-build
+
+Base images and shared CI for the [APIARY](https://github.com/Xore-Inc/APIARY) repositories. Nothing here runs in production: the other repositories pin the images by digest and the workflows by commit.
+
+| Folder | Contents |
+|---|---|
+| `base-images/` | upstream images with their distribution's security updates, published as `ghcr.io/xore-inc/base-<name>` |
+| `.github/workflows/reuse-*.yml` | workflows the other repositories call |
+| `tools/` | the scripts behind them; each one explains itself in its header |
+
+## Use it from a module repository
+
+```yaml
+# .github/workflows/ci.yml
+name: CI
+on:
+  push: {branches: [main]}
+  pull_request: {types: [opened, reopened, synchronize, edited, labeled, unlabeled]}
+permissions: {}
+jobs:
+  gates:
+    uses: Xore-Inc/apiary-build/.github/workflows/reuse-gates.yml@<commit>
+    permissions: {contents: read, pull-requests: read}
+  main-green:
+    if: github.event_name == 'pull_request'
+    uses: Xore-Inc/apiary-build/.github/workflows/reuse-main-green.yml@<commit>
+    permissions: {actions: read, contents: read}
+    with: {workflows: ci.yml}
+  images:
+    uses: Xore-Inc/apiary-build/.github/workflows/reuse-images.yml@<commit>
+    permissions: {contents: write, packages: write, id-token: write, attestations: write}
+```
+
+Dependabot moves `<commit>`. Add the module's own tests as further jobs and one last job that needs them all; that last job is the required check.
+
+### Images
+
+`.github/images.yml` has one row per image:
+
+```yaml
+images:
+  - image: endlessh-honeypot        # ghcr.io/xore-inc/honeypot-endlessh-honeypot
+    context: addons/endlessh/image  # no file in here may pin an image
+    smoke: addons/endlessh/smoke.sh # optional; gets IMAGE, must exit 0
+```
+
+`dockerfile`, `stamp` (passes `GIT_SHA`) and `findings` (a reason to accept fixable vulnerabilities) are optional.
+
+- **Pull request:** builds, tests and scans the images whose context or row changed.
+- **Push to main:** publishes the images whose source isn't in the registry yet, with SBOM, provenance and attestation, then pushes a branch `bump/images-<run>` that pins the new digests in every YAML and JSON file.
+- **`full: true`:** rebuilds everything without a cache. Call it on a schedule for security updates.
+
+The organization doesn't let workflows open pull requests. `tools/bump-pr.sh Xore-Inc/<repository>` opens one for the newest bump branch, by hand or from a timer.
+
+### `platform.json`
+
+What the platform must know about a module: stacks, ports, subnets, images and configs, read from the `stack.yml` files, plus what `platform.extra.json` adds. A repository with its own generator passes it to the workflows as `render`, one command that rewrites every generated file; CI fails when that changes something.
+
+```bash
+tools/platform_file.py build --repo apiary-sensors --write   # in the module repository
+tools/platform_file.py check */platform.json                 # in APIARY: no port or subnet twice
+```
+
+A `stack.yml` outside `stacks/<name>/` names its stack with a top-level `x-apiary-stack: <name>`.
+
+### Safety exceptions
+
+`tools/safety.py` refuses secrets, private files and the addresses of our own deployment. Decoy files and test values go into `.github/safety.yml` with a reason. An exception that matches nothing fails the check.
+
+## Base images
+
+`base-images/images.yml` lists them. The workflow checks every day at 02:20 UTC and rebuilds an image when its Dockerfile changed, its upstream tag moved, or a fixable critical or high vulnerability was published. An image that is still vulnerable after the rebuild fails its row.
+
+Each repository moves its own pins with `reuse-base-pins.yml`, on a schedule after that build.
+
+## History
+
+The first commits come from APIARY, where these files lived until December 2026. `APIARY-1234` in a commit message means issue or pull request 1234 there. Report security problems as described in [SECURITY.md](SECURITY.md).

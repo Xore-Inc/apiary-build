@@ -1,0 +1,205 @@
+name: Images (reusable)
+
+# Builds, tests, scans and publishes the images of the calling repository, then pushes a branch
+# with the new digests. The rows are in .github/images.yml; README.md explains them.
+#
+# The caller grants: contents: write, packages: write, id-token: write, attestations: write.
+on:
+  workflow_call:
+    inputs:
+      full:
+        description: Build every image without a cache, changed or not (security updates)
+        type: boolean
+        default: false
+      render:
+        description: Command that rewrites the generated files, platform.json among them
+        type: string
+        default: ""
+
+permissions: {}
+
+env:
+  TOOLS: .apiary-build/tools
+
+jobs:
+  plan:
+    name: Plan the images
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      count: ${{ steps.plan.outputs.count }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Xore-Inc/apiary-build
+          ref: ${{ job.workflow_sha }}
+          path: .apiary-build
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      # A pull request is checked out as its merge commit, so HEAD^1 is main.
+      - id: plan
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+          FULL: ${{ inputs.full && '--full' || '' }}
+        run: |
+          set -euo pipefail
+          "$TOOLS/ci-retry.sh" -- python3 -m pip install -q pyyaml
+          python3 "$TOOLS/images.py" plan --base "$BASE" ${FULL:+"$FULL"}
+
+  build:
+    name: ${{ matrix.image }}
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Xore-Inc/apiary-build
+          ref: ${{ job.workflow_sha }}
+          path: .apiary-build
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.context }}/${{ matrix.dockerfile || 'Dockerfile' }}
+          load: true
+          pull: ${{ inputs.full }}
+          no-cache: ${{ inputs.full }}
+          tags: ${{ matrix.ref }}:ci
+          build-args: ${{ matrix.stamp && format('GIT_SHA={0}', github.sha) || '' }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+      - name: Smoke test
+        if: matrix.smoke != ''
+        env:
+          IMAGE: ${{ matrix.ref }}:ci
+          SMOKE: ${{ matrix.smoke }}
+        run: bash "$SMOKE"
+      - name: Scan for fixable CRITICAL and HIGH findings
+        env:
+          IMAGE: ${{ matrix.ref }}:ci
+          ACCEPTED: ${{ matrix.findings }}
+        run: |
+          set -euo pipefail
+          "$TOOLS/install-trivy.sh"
+          code=1
+          if [ -n "$ACCEPTED" ]; then
+            code=0
+            echo "::warning::findings in this image don't fail the build: $ACCEPTED"
+          fi
+          trivy image --quiet --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed --exit-code "$code" "$IMAGE"
+      - name: Publish what was tested
+        if: github.event_name != 'pull_request'
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.context }}/${{ matrix.dockerfile || 'Dockerfile' }}
+          push: true
+          tags: |
+            ${{ matrix.ref }}:${{ matrix.source_tag }}
+            ${{ matrix.ref }}:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          build-args: ${{ matrix.stamp && format('GIT_SHA={0}', github.sha) || '' }}
+          cache-from: type=gha,scope=${{ matrix.image }}
+          sbom: true
+          provenance: mode=max
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        if: github.event_name != 'pull_request'
+        with:
+          subject-name: ${{ matrix.ref }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+  bump:
+    name: Push the new digests
+    needs: [plan, build]
+    # After every push to main, not only after a build: a revert goes back to an image that
+    # already exists.
+    if: always() && github.event_name != 'pull_request' && needs.plan.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: true
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Xore-Inc/apiary-build
+          ref: ${{ job.workflow_sha }}
+          path: .apiary-build
+          persist-credentials: false
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Pin the published digests
+        env:
+          RENDER: ${{ inputs.render }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo .apiary-build >>.git/info/exclude
+          "$TOOLS/ci-retry.sh" -- python3 -m pip install -q pyyaml
+          python3 "$TOOLS/images.py" collect --out "$RUNNER_TEMP/digests.json"
+          python3 "$TOOLS/images.py" pin "$RUNNER_TEMP/digests.json"
+          # Only an image this repository's own workflow built may be pinned.
+          git diff -U0 | grep -E '^\+[^+]' | grep -oE 'ghcr\.io/xore-inc/[a-z0-9._-]+@sha256:[0-9a-f]{64}' | sort -u |
+            while read -r image; do
+              "$TOOLS/ci-retry.sh" -- gh attestation verify "oci://$image" --repo "$GITHUB_REPOSITORY" --signer-repo Xore-Inc/apiary-build
+            done
+          "$TOOLS/render.sh"
+          "$TOOLS/push-bump.sh" images "chore(images): pin the images built from ${GITHUB_SHA::12}"
+
+  gate:
+    name: Images gate
+    needs: [plan, build, bump]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "plan, build, bump: $RESULTS"
+          case " $RESULTS " in *failure* | *cancelled*) exit 1 ;; esac
+          [ "${RESULTS%% *}" = success ]
