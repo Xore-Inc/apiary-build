@@ -57,3 +57,20 @@ def test_images_are_published_from_main_and_tags_only():
     assert len(publishing) == 3
     assert {step["if"] for step in publishing} == {"needs.plan.outputs.publish == 'true'"}
     assert "needs.plan.outputs.publish == 'true'" in images["bump"]["if"]
+
+
+def test_base_images_are_published_from_main_and_tags_only():
+    base = yaml.safe_load((WORKFLOWS / "base-images.yml").read_text())["jobs"]
+    attest = yaml.safe_load((WORKFLOWS / "reuse-attest.yml").read_text())["jobs"]["attest"]
+    assert base["plan"]["outputs"]["publish"] == "${{ " + attest["if"] + " }}"
+    steps = base["build"]["steps"]
+    build = next(s for s in steps if s.get("id") == "build")
+    assert build["with"]["push"] == "${{ needs.plan.outputs.publish == 'true' }}"
+    writing = [
+        step["if"]
+        for step in steps
+        if step.get("uses", "").startswith(("docker/login-action@", "actions/upload-artifact@"))
+        or "imagetools create" in step.get("run", "")
+    ]
+    assert set(writing) == {"needs.plan.outputs.publish == 'true'"} and len(writing) == 4
+    assert "needs.plan.outputs.publish == 'true'" in base["upstream"]["if"]

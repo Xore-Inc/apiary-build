@@ -218,7 +218,7 @@ def scan(ref: str, workdir: Path) -> ScanResult:
     out = workdir / f"trivy-{abs(hash(ref))}.json"
     log = workdir / f"trivy-{abs(hash(ref))}.log"
     proc = subprocess.run(
-        ["trivy", "image", *TRIVY_FLAGS, "--output", str(out), ref],
+        ["trivy", "image", *TRIVY_FLAGS, "--output", str(out), "--", ref],
         capture_output=True,
         text=True,
     )

@@ -48,6 +48,8 @@ jobs:
     outputs:
       build: ${{ steps.plan.outputs.build }}
       any: ${{ steps.plan.outputs.any }}
+      # Only main and release tags publish, as in reuse-attest.yml; any other run builds.
+      publish: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
     steps:
       # A pull request is checked out as its merge commit; HEAD^1 is main.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -109,7 +111,7 @@ jobs:
           echo "recipe=$(python3 tools/base_images.py recipe-hash "$DIR")" >>"$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: github.event_name != 'pull_request'
+        if: needs.plan.outputs.publish == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -121,11 +123,11 @@ jobs:
           context: base-images/${{ matrix.dir }}
           pull: true
           no-cache: true
-          push: ${{ github.event_name != 'pull_request' }}
-          load: ${{ github.event_name == 'pull_request' }}
+          push: ${{ needs.plan.outputs.publish == 'true' }}
+          load: ${{ needs.plan.outputs.publish != 'true' }}
           provenance: false
           # The plain tag follows once the scan is clean: the other repositories pin what it names.
-          tags: ${{ matrix.image }}:${{ matrix.tag }}${{ github.event_name != 'pull_request' && format('-{0}', github.run_id) || '' }}
+          tags: ${{ matrix.image }}:${{ matrix.tag }}${{ needs.plan.outputs.publish == 'true' && format('-{0}', github.run_id) || '' }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -138,14 +140,14 @@ jobs:
       # and is left out of the re-pin.
       - name: Scan with the gate's flags
         env:
-          REF: ${{ github.event_name == 'pull_request' && format('{0}:{1}', matrix.image, matrix.tag) || format('{0}:{1}@{2}', matrix.image, matrix.tag, steps.build.outputs.digest) }}
+          REF: ${{ needs.plan.outputs.publish != 'true' && format('{0}:{1}', matrix.image, matrix.tag) || format('{0}:{1}@{2}', matrix.image, matrix.tag, steps.build.outputs.digest) }}
         run: |
           set -euo pipefail
           trivy image --quiet --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed \
             --format table --exit-code 1 "$REF"
           echo "clean: $REF" >>"$GITHUB_STEP_SUMMARY"
       - name: Digest-bound SBOM
-        if: github.event_name != 'pull_request'
+        if: needs.plan.outputs.publish == 'true'
         env:
           REF: ${{ matrix.image }}@${{ steps.build.outputs.digest }}
         run: |
@@ -154,7 +156,7 @@ jobs:
       # A rebuild for age or medium findings alone moves the tag, and with it the pins, only when it brought
       # something. `<tag>-newest` always names the newest clean build, for the next age check.
       - name: Move the tag to the clean image
-        if: github.event_name != 'pull_request'
+        if: needs.plan.outputs.publish == 'true'
         env:
           IMAGE: ${{ matrix.image }}
           TAG: ${{ matrix.tag }}
@@ -175,7 +177,7 @@ jobs:
           now=$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{json .Manifest}}' | jq -r .digest)
           [ "$now" = "$DIGEST" ] || { echo "::error::$IMAGE:$TAG is $now, not $DIGEST"; exit 1; }
       - name: Record the digest
-        if: github.event_name != 'pull_request'
+        if: needs.plan.outputs.publish == 'true'
         env:
           DIR: ${{ matrix.dir }}
           DIGEST: ${{ steps.build.outputs.digest }}
@@ -184,12 +186,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/out"
           printf '{"dir":"%s","digest":"%s","upstream_digest":"%s"}\n' "$DIR" "$DIGEST" "$UPSTREAM" >"$RUNNER_TEMP/out/${DIR}.digest.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name != 'pull_request'
+        if: needs.plan.outputs.publish == 'true'
         with:
           name: base-${{ matrix.dir }}
           path: ${{ runner.temp }}/out/
       - name: Record the digest for the attestation
-        if: github.event_name != 'pull_request'
+        if: needs.plan.outputs.publish == 'true'
         env:
           DIR: ${{ matrix.dir }}
           IMAGE: ${{ matrix.image }}
@@ -198,7 +200,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/attest"
           printf '%s  %s\n' "${DIGEST#sha256:}" "$IMAGE" >"$RUNNER_TEMP/attest/base-$DIR.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name != 'pull_request'
+        if: needs.plan.outputs.publish == 'true'
         with:
           name: attest-base-${{ matrix.dir }}
           path: ${{ runner.temp }}/attest/
@@ -218,7 +220,7 @@ jobs:
     needs: [plan, build]
     # A row whose scan fails uploads no digest and stays red in this run, so one image an
     # upstream has not fixed yet doesn't hold back the rest.
-    if: always() && github.event_name != 'pull_request' && needs.plan.outputs.any == 'true' && (needs.build.result == 'success' || needs.build.result == 'failure')
+    if: always() && needs.plan.outputs.publish == 'true' && needs.plan.outputs.any == 'true' && (needs.build.result == 'success' || needs.build.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

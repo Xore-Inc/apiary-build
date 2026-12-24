@@ -671,7 +671,10 @@ def config_versions(root: Path) -> dict[str, str]:
             continue
         for cfg in (doc.get("configs") or {}).values():
             cfg = cfg or {}
-            src = path.parent / str(cfg.get("x-apiary-file") or "")
+            src = (path.parent / str(cfg.get("x-apiary-file") or "")).resolve()
+            # check_file refuses a file outside the stack directory; don't read one here.
+            if not src.is_relative_to(path.parent.resolve()):
+                continue
             if VERSIONED.match(str(cfg.get("name", ""))) and src.is_file():
                 found[cfg["name"]] = hashlib.sha256(src.read_bytes()).hexdigest()
     return found
