@@ -68,8 +68,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-      id-token: write
-      attestations: write
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -139,19 +137,37 @@ jobs:
           cache-from: type=gha,scope=${{ matrix.image }}
           sbom: true
           provenance: mode=max
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+      - name: Record the digest for the attestation
+        if: github.event_name != 'pull_request'
+        env:
+          IMAGE: ${{ matrix.image }}
+          REF: ${{ matrix.ref }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/attest"
+          printf '%s  %s\n' "${DIGEST#sha256:}" "$REF" >"$RUNNER_TEMP/attest/$IMAGE.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name != 'pull_request'
         with:
-          subject-name: ${{ matrix.ref }}
-          subject-digest: ${{ steps.push.outputs.digest }}
-          push-to-registry: true
+          name: attest-${{ matrix.image }}
+          path: ${{ runner.temp }}/attest/
+          overwrite: true
+
+  # Signed apart from the build: see reuse-attest.yml.
+  attest:
+    needs: [plan, build]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.plan.result == 'success' && needs.build.result != 'skipped' }}
+    permissions:
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/reuse-attest.yml
 
   bump:
     name: Push the new digests
-    needs: [plan, build]
+    needs: [plan, build, attest]
     # After every push to main, not only after a build: a revert goes back to an image that
-    # already exists.
-    if: always() && github.event_name != 'pull_request' && needs.plan.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    # already exists. A digest whose attestation failed is not pinned.
+    if: always() && github.event_name != 'pull_request' && needs.plan.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.attest.result == 'success' || needs.attest.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -188,7 +204,7 @@ jobs:
 
   gate:
     name: Images gate
-    needs: [plan, build, bump]
+    needs: [plan, build, attest, bump]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -196,6 +212,6 @@ jobs:
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "plan, build, bump: $RESULTS"
+          echo "plan, build, attest, bump: $RESULTS"
           case " $RESULTS " in *failure* | *cancelled*) exit 1 ;; esac
           [ "${RESULTS%% *}" = success ]
