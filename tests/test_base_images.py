@@ -178,3 +178,16 @@ def test_a_medium_finding_that_stays_is_not_tried_every_day(tree, capsys, monkey
     monkeypatch.setattr(base_images, "fixable_findings", lambda ref: (1, 5))
     base_images.main(["plan"])
     assert [r["compare"] for r in json.loads(capsys.readouterr().out)] == [False, False]
+
+
+def test_the_recipe_ignores_digests_and_nothing_else(tmp_path, monkeypatch):
+    monkeypatch.setattr(base_images, "REPO_ROOT", tmp_path)
+    row, dockerfile = {"dockerfile": "Dockerfile"}, tmp_path / "Dockerfile"
+
+    def hashes(digest, user):
+        dockerfile.write_text(f"FROM alpine:3.25@sha256:{digest * 64}\nUSER {user}\n")
+        return base_images.definition_hash(row), base_images.recipe_hash(row)
+
+    first, newer, other = hashes("1", "root"), hashes("2", "root"), hashes("1", "nobody")
+    assert first[0] != newer[0] and first[1] == newer[1]
+    assert first[1] != other[1]

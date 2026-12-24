@@ -1,8 +1,9 @@
 name: Base image pins (reusable)
 
-# Points every pinned ghcr.io/xore-inc/base-* image of the calling repository at the digest its
-# tag has now and pushes the change as a branch. Call it on a schedule, after the daily build of
-# the base images (02:20 UTC). The caller grants contents: write.
+# Points the pinned ghcr.io/xore-inc/base-* images of the calling repository at the digest their
+# tag has now and pushes the change as a branch. A pin moves only when the new image has another
+# package or another recipe (its Dockerfile without the digests in it). Call it on a schedule,
+# after the daily build of the base images (02:20 UTC). The caller grants contents: write.
 on:
   workflow_call:
     inputs:
@@ -12,7 +13,7 @@ on:
         default: ""
 
       hold:
-        description: Paths whose pins a person moves, separated by spaces (stacks/keycloak/)
+        description: Pins that a person moves, as paths (stacks/keycloak/) or base images (base-ollama), separated by spaces
         type: string
         default: ""
 
@@ -27,7 +28,7 @@ jobs:
     # This job can push and runs the caller's own command, so it never runs for a pull request.
     if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     permissions:
       contents: write
     steps:
@@ -40,6 +41,8 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .apiary-build
           persist-credentials: false
+      - name: Install trivy
+        run: '"$TOOLS/install-trivy.sh"'
       - name: Move the pins
         env:
           RENDER: ${{ inputs.render }}

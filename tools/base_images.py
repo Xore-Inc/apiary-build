@@ -15,6 +15,8 @@ ghcr.io/xore-inc/base-<name>:<tag>. base-images.yml drives this script:
                           Go program carries the standard library it was built with
   definition-hash DIR     sha256 of DIR's Dockerfile (stamped on each build as
                           the apiary.base-image.definition label)
+  recipe-hash DIR         the same without the digests in it (label
+                          apiary.base-image.recipe)
 
 The repositories that use these images re-pin themselves: `images.py base`
 points every pin at the digest its tag has now.
@@ -90,6 +92,17 @@ def definition_hash(row: dict) -> str:
     import hashlib
 
     return hashlib.sha256((REPO_ROOT / row["dockerfile"]).read_bytes()).hexdigest()
+
+
+def recipe_hash(row: dict) -> str:
+    """Like definition_hash, without the digests of the images it is built from.
+
+    It tells a change somebody made from a newer upstream build of the same packages.
+    """
+    import hashlib
+
+    text = (REPO_ROOT / row["dockerfile"]).read_text()
+    return hashlib.sha256(re.sub(r"@sha256:[0-9a-f]{64}", "", text).encode()).hexdigest()
 
 
 def fixable_findings(ref: str) -> tuple[int, int] | None:
@@ -286,6 +299,11 @@ def cmd_definition_hash(rows: list[dict], args) -> int:
     return 0
 
 
+def cmd_recipe_hash(rows: list[dict], args) -> int:
+    print(recipe_hash(by_dir(rows, args.dir)))
+    return 0
+
+
 def cmd_matrix(rows: list[dict], _args) -> int:
     print(
         json.dumps([{k: r[k] for k in ("dir", "name", "tag", "image", "upstream")} for r in rows])
@@ -318,8 +336,8 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("new")
     s.add_argument("old")
     sub.add_parser("bump-compilers")
-    h = sub.add_parser("definition-hash")
-    h.add_argument("dir")
+    for name in ("definition-hash", "recipe-hash"):
+        sub.add_parser(name).add_argument("dir")
     args = p.parse_args(argv)
     rows = load()
     return {
@@ -329,6 +347,7 @@ def main(argv: list[str] | None = None) -> int:
         "same-packages": cmd_same_packages,
         "bump-compilers": cmd_bump_compilers,
         "definition-hash": cmd_definition_hash,
+        "recipe-hash": cmd_recipe_hash,
     }[args.cmd](rows, args)
 
 

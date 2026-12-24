@@ -15,7 +15,8 @@
   plan     the rows to build, as a JSON matrix
   collect  the published digest of every row, as JSON
   pin      write digests into every tracked YAML and JSON file that pins them
-  base     look up the current digest of every base image the repository pins
+  base     move the pins of the base images whose tag brings something: another package, or a
+           Dockerfile that changed. A plain rebuild leaves the pin where it is.
 
 An image is named by its source: `src-<hash>` covers every tracked file of the build context
 and the row itself. When the registry already has that tag, nothing has changed and nothing is
@@ -36,6 +37,7 @@ import sys
 import time
 from pathlib import Path
 
+import packages
 import yaml
 
 REGISTRY = "ghcr.io/xore-inc"
@@ -43,6 +45,8 @@ ROWS = ".github/images.yml"
 DIGEST = r"sha256:[0-9a-f]{64}"
 KEYS = {"image", "context", "dockerfile", "stamp", "smoke", "findings", "hold"}
 PINS = re.compile(rf"{re.escape(REGISTRY)}/(?P<name>[a-z0-9._-]+)(?P<tag>:[\w.-]+)?@{DIGEST}")
+# Label of a base image: hash of its Dockerfile without the digests in it (base_images.py).
+RECIPE = "apiary.base-image.recipe"
 PIN_FILES = re.compile(r"\.(ya?ml|json)$")
 # Where a base image is used, vendored trees included: only references to our own images move.
 # Not JSON: the render command rewrites generated files, and the rest (approved models, benchmark
@@ -157,10 +161,15 @@ def collect(args) -> int:
     return 0
 
 
-def rewrite(digests: dict[str, str], files: re.Pattern, hold: tuple[str, ...] = ()) -> list[str]:
+def rewrite(
+    digests: dict[str, str],
+    files: re.Pattern,
+    hold: tuple[str, ...] = (),
+    keep: frozenset[str] = frozenset(),
+) -> list[str]:
     """Point every pin of a known image (`name` or `name:tag`) at its digest.
 
-    Paths that start with a prefix in `hold` stay as they are.
+    Paths that start with a prefix in `hold` stay as they are, and so do the pins in `keep`.
     """
     changed = []
     for path in git("ls-files").splitlines():
@@ -179,7 +188,7 @@ def rewrite(digests: dict[str, str], files: re.Pattern, hold: tuple[str, ...] = 
             name = f"{REGISTRY}/{m['name']}"
             tagged = name + (m["tag"] or "")
             digest = digests.get(tagged) or digests.get(name)
-            return f"{tagged}@{digest}" if digest else m[0]
+            return f"{tagged}@{digest}" if digest and m[0] not in keep else m[0]
 
         updated = PINS.sub(new, text)
         if updated != text:
@@ -196,15 +205,20 @@ def report_held(lines: list[str]) -> None:
             (Path(os.environ["RUNNER_TEMP"]) / "held.txt").write_text("\n".join(lines) + "\n")
 
 
-def behind(digests: dict[str, str], files: re.Pattern, prefix: tuple[str, ...]) -> list[str]:
-    """`path: name:tag` of every pin below `prefix` that is not at its digest."""
+def behind(
+    digests: dict[str, str],
+    files: re.Pattern,
+    prefix: tuple[str, ...],
+    keep: frozenset[str] = frozenset(),
+) -> list[str]:
+    """`path: name:tag` of every pin below `prefix` that is not at its digest or in `keep`."""
     found = set()
     for path in git("ls-files").splitlines():
         if files.search(path) and path.startswith(prefix) and Path(path).is_file():
             for m in PINS.finditer(Path(path).read_text(errors="replace")):
                 name = f"{REGISTRY}/{m['name']}"
                 digest = digests.get(name + (m["tag"] or "")) or digests.get(name)
-                if digest and not m[0].endswith(digest):
+                if digest and not m[0].endswith(digest) and m[0] not in keep:
                     found.add(f"{path}: {name}{m['tag'] or ''}, newest is {digest}")
     return sorted(found)
 
@@ -224,25 +238,58 @@ def pin(args) -> int:
     return 0
 
 
+def config(ref: str) -> dict:
+    run = subprocess.run(
+        ["skopeo", "inspect", "--config", f"docker://{ref}"], capture_output=True, text=True
+    )
+    if run.returncode:
+        sys.exit(f"cannot inspect {ref}: {run.stderr.strip()[-300:]}")
+    return json.loads(run.stdout).get("config") or {}
+
+
+def brings_nothing(name: str, old: str, new: str) -> bool:
+    """Same recipe, same packages: only the digest is new.
+
+    Images from before the recipe label are compared by their settings (user, command, ...).
+    """
+    before, after = f"{name}@{old}", f"{name}@{new}"
+    was, now = config(before), config(after)
+    label, new_label = ((c.pop("Labels", None) or {}).get(RECIPE) for c in (was, now))
+    same = label == new_label if label and new_label else was == now
+    return same and not packages.changed(packages.scan(before), packages.scan(after))
+
+
 def base(args) -> int:
-    pinned = set()
+    pins = {}
     for path in git("ls-files").splitlines():
         if BASE_FILES.search(path) and Path(path).is_file():
             for m in PINS.finditer(Path(path).read_text(errors="replace")):
                 if m["name"].startswith("base-") and m["tag"]:
-                    pinned.add(f"{REGISTRY}/{m['name']}{m['tag']}")
-    current = {ref: digest_of(ref) for ref in sorted(pinned)}
+                    pins[m[0]] = f"{REGISTRY}/{m['name']}{m['tag']}"
+    current = {ref: digest_of(ref) for ref in sorted(set(pins.values()))}
     for ref in [r for r, d in current.items() if d is None]:
         sys.exit(f"{ref} is pinned here but no longer published")
-    hold = tuple(args.hold.split())
+    keep = set()
+    for text, ref in sorted(pins.items()):
+        old = text.split("@")[1]
+        if old != current[ref] and brings_nothing(ref.rsplit(":", 1)[0], old, current[ref]):
+            print(f"{ref}: rebuilt, but the packages are the same. The pin {old[:19]} stays.")
+            keep.add(text)
+    keep = frozenset(keep)
+    named = {h for h in args.hold.split() if h.startswith("base-")}
+    hold = tuple(h for h in args.hold.split() if h not in named)
     for prefix in hold:
         if not git("ls-files", "--", prefix):
             sys.exit(f"on hold, but no such path: {prefix}")
-    print("\n".join(rewrite(current, BASE_FILES, hold)) or "every base image is current")
+    held = {ref for ref in current if ref.rsplit("/", 1)[1].split(":")[0] in named}
+    if len({ref.rsplit(":", 1)[0] for ref in held}) != len(named):
+        sys.exit(f"on hold, but not pinned here: one of {sorted(named)}")
+    moving = {ref: digest for ref, digest in current.items() if ref not in held}
+    print("\n".join(rewrite(moving, BASE_FILES, hold, keep)) or "no pin moves")
+    waiting = behind({ref: current[ref] for ref in held}, BASE_FILES, ("",), keep)
     if hold:
-        report_held(
-            [f"Not moved (a person does): {line}" for line in behind(current, BASE_FILES, hold)]
-        )
+        waiting += behind(current, BASE_FILES, hold, keep)
+    report_held([f"Not moved (a person does): {line}" for line in sorted(set(waiting))])
     return 0
 
 
@@ -260,7 +307,11 @@ def main() -> int:
     p.add_argument("digests")
     p.set_defaults(run=pin)
     p = sub.add_parser("base")
-    p.add_argument("--hold", default="", help="paths whose pins stay, e.g. stacks/keycloak/")
+    p.add_argument(
+        "--hold",
+        default="",
+        help="what stays: paths (stacks/keycloak/) or base images (base-ollama)",
+    )
     p.set_defaults(run=base)
     args = parser.parse_args()
     return args.run(args)

@@ -106,6 +106,7 @@ jobs:
         run: |
           python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
           echo "hash=$(python3 tools/base_images.py definition-hash "$DIR")" >>"$GITHUB_OUTPUT"
+          echo "recipe=$(python3 tools/base_images.py recipe-hash "$DIR")" >>"$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         if: github.event_name != 'pull_request'
@@ -129,6 +130,7 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             apiary.base-image.definition=${{ steps.def.outputs.hash }}
+            apiary.base-image.recipe=${{ steps.def.outputs.recipe }}
       - name: Install trivy
         run: tools/install-trivy.sh
       # The flags of the shared image workflow:

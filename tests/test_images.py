@@ -108,6 +108,7 @@ def test_base_moves_every_pinned_base_image(repo, monkeypatch):
     repo(files())
     monkeypatch.setattr(sys, "argv", ["images.py", "base"])
     monkeypatch.setattr(images, "digest_of", lambda ref: NEW if ref == BASE else None)
+    monkeypatch.setattr(images, "brings_nothing", lambda *_: False)
     images.main()
     assert Path("a/image/Dockerfile").read_text() == f"FROM {BASE}@{NEW}\n"
     assert OLD in Path("a/stack.yml").read_text()
@@ -135,6 +136,7 @@ def test_a_held_image_is_named_and_not_moved(repo, monkeypatch, tmp_path_factory
     )
 
     monkeypatch.setattr(images, "digest_of", lambda ref: NEW)
+    monkeypatch.setattr(images, "brings_nothing", lambda *_: False)
     monkeypatch.setattr(sys, "argv", ["images.py", "base", "--hold", "k/"])
     images.main()
     assert Path("a/image/Dockerfile").read_text() == f"FROM {BASE}@{NEW}\n"
@@ -144,3 +146,51 @@ def test_a_held_image_is_named_and_not_moved(repo, monkeypatch, tmp_path_factory
     monkeypatch.setattr(sys, "argv", ["images.py", "base", "--hold", "typo/"])
     with pytest.raises(SystemExit, match="no such path"):
         images.main()
+
+
+def test_a_base_image_on_hold_stays_wherever_it_is_pinned(repo, monkeypatch, tmp_path_factory):
+    temp = tmp_path_factory.mktemp("runner")
+    monkeypatch.setenv("RUNNER_TEMP", str(temp))
+    kept = f"ghcr.io/xore-inc/base-ollama:0.40@{OLD}"
+    repo(files(**{"x/stack.yml": f"image: {kept}\n", "y/stack.yml": f"image: {kept}\n"}))
+    monkeypatch.setattr(images, "digest_of", lambda ref: NEW)
+    monkeypatch.setattr(images, "brings_nothing", lambda *_: False)
+    monkeypatch.setattr(sys, "argv", ["images.py", "base", "--hold", "base-ollama"])
+    images.main()
+    assert BASE + "@" + NEW in Path("a/image/Dockerfile").read_text()
+    assert kept in Path("x/stack.yml").read_text() and kept in Path("y/stack.yml").read_text()
+    assert (temp / "held.txt").read_text().count("base-ollama:0.40, newest is") == 2
+
+    monkeypatch.setattr(sys, "argv", ["images.py", "base", "--hold", "base-typo"])
+    with pytest.raises(SystemExit, match="not pinned here"):
+        images.main()
+
+
+def settings(recipe=None, user="root"):
+    return {"User": user, "Labels": {images.RECIPE: recipe} if recipe else None}
+
+
+@pytest.mark.parametrize(
+    ("was", "now", "same_packages", "moves"),
+    [
+        (settings("a"), settings("a"), True, False),
+        (settings("a"), settings("a"), False, True),
+        (settings("a"), settings("b"), True, True),
+        # The pinned image is from before the label.
+        (settings(), settings("a"), True, False),
+        (settings(), settings("a"), False, True),
+        (settings(), settings("a", user="nobody"), True, True),
+    ],
+)
+def test_a_plain_rebuild_moves_no_base_pin(repo, monkeypatch, was, now, same_packages, moves):
+    repo(files())
+    monkeypatch.setattr(images, "digest_of", lambda ref: NEW)
+    monkeypatch.setattr(images, "config", lambda ref: dict(was if OLD in ref else now))
+    monkeypatch.setattr(
+        images.packages,
+        "scan",
+        lambda ref: {"apk: musl": ["1" if same_packages or OLD in ref else "2"]},
+    )
+    monkeypatch.setattr(sys, "argv", ["images.py", "base"])
+    images.main()
+    assert (NEW in Path("a/image/Dockerfile").read_text()) is moves

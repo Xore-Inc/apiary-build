@@ -73,7 +73,7 @@ A `stack.yml` outside `stacks/<name>/` names its stack with a top-level `x-apiar
 
 APIARY still publishes these images. The repository variable `PUBLISH_BASE_IMAGES=true` moves that here at the hand-over; until then this repository only plans and tests them.
 
-Each repository moves its own pins with `reuse-base-pins.yml`, on a schedule after that build. Its input `hold` names the paths whose pins a person moves, such as the folder of a stack that must not restart by itself. The bump then only names the newer digests.
+Each repository moves its own pins with `reuse-base-pins.yml`, on a schedule after that build. A pin moves only when the new image has another package or another recipe (Dockerfile without its digests) than the pinned one, so a plain rebuild restarts nothing. Its input `hold` names what a person moves: paths, such as the folder of a stack that must not restart by itself, or base images, such as `base-ollama`. The bump then only names the newer digests.
 
 ## History
 
