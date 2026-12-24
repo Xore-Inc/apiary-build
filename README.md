@@ -82,7 +82,7 @@ A `stack.yml` outside `stacks/<name>/` names its stack with a top-level `x-apiar
 
 `base-images/images.yml` lists them, and `base-images/README.md` says where they differ from upstream. The workflow checks every day at 02:20 UTC and rebuilds an image when its Dockerfile changed, its upstream tag moved, or a fixable vulnerability was published: critical or high anywhere, medium in the distribution's packages (tried again after three days when it stays). It also rebuilds images whose newest build is 14 days old, at most four a day; a rebuild for age or a medium finding moves the tag only when a package changed. A new compiler image (`base-golang`) also moves in the definitions that build with it. An image that is still vulnerable after the rebuild fails its row and keeps its tag on the previous image, so no repository pins it. `gh workflow run base-images.yml -f only=<folder>` rebuilds one image.
 
-APIARY still publishes these images. The repository variable `PUBLISH_BASE_IMAGES=true` moves that here at the hand-over; until then this repository only plans and tests them.
+This repository publishes these images since 24 December 2026; APIARY did before. The repository variable `PUBLISH_BASE_IMAGES=true` switches it on; without it, the workflow only plans and tests.
 
 Each repository moves its own pins with `reuse-base-pins.yml`, on a schedule after that build. A pin moves only when the new image has another package or another recipe (Dockerfile without its digests) than the pinned one, so a plain rebuild restarts nothing. Its input `hold` names what a person moves: paths, such as the folder of a stack that must not restart by itself, or base images, such as `base-ollama`. The bump then only names the newer digests.
 
