@@ -12,7 +12,7 @@ on:
         default: ""
 
       hold:
-        description: Base images whose pins a person moves, separated by spaces (base-keycloak)
+        description: Paths whose pins a person moves, separated by spaces (stacks/keycloak/)
         type: string
         default: ""
 
