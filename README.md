@@ -61,7 +61,7 @@ gh attestation verify oci://ghcr.io/xore-inc/<image>@sha256:<digest> \
   --repo Xore-Inc/<module repository> --signer-repo Xore-Inc/apiary-build
 ```
 
-It exits non-zero for a digest that repository's workflows did not publish. The attestation covers the digest the push reported, which is the image index; the manifests under it have none of their own. The SBOM is part of that index, so the same signature covers it.
+A base image (`base-<name>`) is built here, so its `--repo` is `Xore-Inc/apiary-build`. The command exits non-zero for a digest that repository's workflows did not publish. The attestation covers the digest the push reported, which is the image index; the manifests under it have none of their own. The SBOM is part of that index, so the same signature covers it.
 
 ### `platform.json`
 
