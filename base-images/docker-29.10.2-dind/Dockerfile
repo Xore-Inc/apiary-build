@@ -12,7 +12,7 @@
 # See docs/CI-CD.md, "Derived base images".
 FROM docker:29.10.2-dind@sha256:2e5afaf0dca61bfd7da2939d4d446772b9fdcd2f9da0d18a4613d4a454dfb30c AS upstream
 
-FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:70318abd95aac5fd9f24cc7dd7a7c72b400cdada7b8c750cd3088be61d285707 AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:f8a78bed8dd70c18bfb7147d906a13b8089868a2a3241e5a8c6ee8e69044dc98 AS build
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath
 RUN apk add --no-cache git make bash gcc musl-dev linux-headers libseccomp-dev libseccomp-static
 ARG NET=v0.65.0
