@@ -10,7 +10,7 @@ ghcr.io/xore-inc/base-<name>:<tag>. base-images.yml drives this script:
   bump-upstream DIR SHA   re-pin DIR's FROM line to upstream@SHA
   plan                    decide which definitions to rebuild (JSON list for
                           the build matrix, reasons on stderr)
-  same-packages NEW OLD   exit 0 when no package differs (age rebuilds)
+  same-packages NEW OLD   exit 0 when no package differs (rebuilds for age or medium findings)
   bump-compilers          point the definitions at the newest compiler images: a
                           Go program carries the standard library it was built with
   definition-hash DIR     sha256 of DIR's Dockerfile (stamped on each build as
@@ -44,6 +44,9 @@ COMPILERS = ("golang",)
 # be due in the same night.
 MAX_AGE = timedelta(days=14)
 AGED_PER_RUN = 4
+# A medium finding is tried again only this often. Some name a fix that the distribution never
+# ships to us (dionaea's Ubuntu 18.04), so a rebuild a day would never end.
+MEDIUM_AGAIN = timedelta(days=3)
 
 FROM_RE = re.compile(r"^(FROM\s+(?:--platform=\S+\s+)?)(\S+)", re.M)
 
@@ -188,11 +191,13 @@ def cmd_plan(rows: list[dict], args) -> int:
     definition      the published image was built from a different Dockerfile
     upstream        the upstream tag now resolves to a newer digest
     findings        the published image has fixable CRITICAL/HIGH findings now
-    medium          ... or fixable MEDIUM ones in the distribution's packages
+    medium          ... or fixable MEDIUM ones in the distribution's packages, when the newest
+                    build is older than MEDIUM_AGAIN
     not-measured    the published image could not be scanned or inspected
     age             the newest build is older than MAX_AGE (the AGED_PER_RUN oldest per run).
-                    The tag moves only when a package changed, so nothing is redeployed just
-                    because two weeks passed.
+
+    A rebuild for age or medium findings alone moves the tag only when a package changed, so
+    nothing is redeployed for the same packages.
     """
     if args.changed_since:
         rows = changed_since(rows, args.changed_since)
@@ -202,7 +207,7 @@ def cmd_plan(rows: list[dict], args) -> int:
     for row in rows:
         pinned = pinned_from(row).split("@", 1)[1]
         current = resolve_digest(row["upstream"])
-        reasons = []
+        reasons, medium = [], []
         if args.force or args.only:
             reasons.append("forced")
         if args.changed_since:
@@ -221,21 +226,26 @@ def cmd_plan(rows: list[dict], args) -> int:
                 if found[0]:
                     reasons.append(f"findings ({found[0]})")
                 if found[1]:
-                    reasons.append(f"medium ({found[1]})")
+                    medium.append(f"medium ({found[1]})")
         if current != pinned:
             reasons.append(f"upstream ({pinned[7:19]} -> {current[7:19]})")
+        old = age(row, now)
+        only_medium = bool(medium) and not reasons
         entry = {
             "dir": row["dir"],
             "image": row["image"],
             "tag": row["tag"],
             "upstream_digest": current if current != pinned else "",
-            "reasons": ", ".join(reasons),
-            "aged": False,
+            "reasons": ", ".join(reasons + medium),
+            "compare": only_medium,
         }
-        if reasons:
+        if only_medium and old < MEDIUM_AGAIN:
+            print(f"{row['dir']}: {entry['reasons']}, built {old.days} days ago", file=sys.stderr)
+            continue
+        if reasons or medium:
             plan.append(entry)
-        elif (old := age(row, now)) > MAX_AGE:
-            aged.append((old, entry | {"aged": True, "reasons": f"age ({old.days} days)"}))
+        elif old > MAX_AGE:
+            aged.append((old, entry | {"compare": True, "reasons": f"age ({old.days} days)"}))
             continue
         print(f"{row['dir']}: {entry['reasons'] or 'current and clean, skipped'}", file=sys.stderr)
     aged.sort(key=lambda item: item[0], reverse=True)

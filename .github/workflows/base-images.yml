@@ -4,7 +4,7 @@ name: Base images
 # already ships. This workflow builds each as ghcr.io/xore-inc/base-<name>:<tag>, writes a
 # digest-bound SBOM and scans it. A derived image is clean only until the next advisory, so the
 # plan job checks daily and rebuilds a definition when the published image has fixable findings
-# (CRITICAL/HIGH, or MEDIUM in the distribution's packages), its upstream tag moved, its
+# (CRITICAL/HIGH, or every three days MEDIUM in the distribution's packages), its upstream tag moved, its
 # Dockerfile changed, or its newest build is 14 days old (a few per day).
 #
 # The repositories that use the images re-pin themselves (reuse-base-pins.yml). Here, only the
@@ -149,7 +149,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/out"
           tools/generate-image-sbom.sh --image "$REF" --out "$RUNNER_TEMP/out/${{ matrix.dir }}.sbom.json"
-      # A rebuild for its age alone moves the tag, and with it the pins, only when it brought
+      # A rebuild for age or medium findings alone moves the tag, and with it the pins, only when it brought
       # something. `<tag>-newest` always names the newest clean build, for the next age check.
       - name: Move the tag to the clean image
         if: github.event_name != 'pull_request'
@@ -157,10 +157,10 @@ jobs:
           IMAGE: ${{ matrix.image }}
           TAG: ${{ matrix.tag }}
           DIGEST: ${{ steps.build.outputs.digest }}
-          AGED: ${{ matrix.aged }}
+          COMPARE: ${{ matrix.compare }}
         run: |
           set -euo pipefail
-          if [ "$AGED" = true ]; then
+          if [ "$COMPARE" = true ]; then
             python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
             if python3 tools/base_images.py same-packages "$IMAGE@$DIGEST" "$IMAGE:$TAG"; then
               docker buildx imagetools create --prefer-index=false -t "$IMAGE:$TAG-newest" "$IMAGE@$DIGEST"

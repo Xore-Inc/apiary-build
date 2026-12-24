@@ -24,7 +24,7 @@ def tree(repo, tmp_path, monkeypatch):
     )
     monkeypatch.setattr(base_images, "resolve_digest", lambda ref: A)
     monkeypatch.setattr(base_images, "fixable_findings", lambda ref: (0, 0))
-    monkeypatch.setattr(base_images, "age", lambda row, now: base_images.timedelta(0))
+    monkeypatch.setattr(base_images, "age", lambda row, now: base_images.timedelta(days=4))
     monkeypatch.setattr(
         base_images,
         "image_label",
@@ -105,13 +105,13 @@ def test_only_the_oldest_images_are_rebuilt_for_their_age(tree, capsys, monkeypa
     monkeypatch.setattr(base_images, "AGED_PER_RUN", 1)
     base_images.main(["plan"])
     out = capsys.readouterr()
-    assert [(r["dir"], r["reasons"], r["aged"]) for r in json.loads(out.out)] == [
+    assert [(r["dir"], r["reasons"], r["compare"]) for r in json.loads(out.out)] == [
         ("go-1", "age (30 days)", True)
     ]
     assert "alpine-3.25: age (20 days), left for a later run" in out.err
     # Another reason is no age rebuild: its tag moves without a comparison.
     base_images.main(["plan", "--force"])
-    assert not any(r["aged"] for r in json.loads(capsys.readouterr().out))
+    assert not any(r["compare"] for r in json.loads(capsys.readouterr().out))
 
 
 def test_the_age_is_that_of_the_newest_clean_build(monkeypatch):
@@ -164,3 +164,17 @@ def test_same_packages_ignores_build_dates_and_the_program_itself(monkeypatch, c
     assert base_images.main(["same-packages", "same", "old"]) == 0
     assert base_images.main(["same-packages", "new", "old"]) == 1
     assert "openssl 3.5.1-r1 -> 3.5.2-r1" in capsys.readouterr().out
+
+
+def test_a_medium_finding_that_stays_is_not_tried_every_day(tree, capsys, monkeypatch):
+    monkeypatch.setattr(base_images, "fixable_findings", lambda ref: (0, 5))
+    base_images.main(["plan"])
+    assert [r["compare"] for r in json.loads(capsys.readouterr().out)] == [True, True]
+    monkeypatch.setattr(base_images, "age", lambda row, now: base_images.timedelta(days=1))
+    base_images.main(["plan"])
+    out = capsys.readouterr()
+    assert json.loads(out.out) == [] and "medium (5), built 1 days ago" in out.err
+    # A high finding is answered at once, and its tag moves without a comparison.
+    monkeypatch.setattr(base_images, "fixable_findings", lambda ref: (1, 5))
+    base_images.main(["plan"])
+    assert [r["compare"] for r in json.loads(capsys.readouterr().out)] == [False, False]
