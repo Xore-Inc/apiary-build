@@ -13,7 +13,7 @@
 # See docs/CI-CD.md, "Derived base images".
 FROM docker.elastic.co/beats/filebeat:9.6.0@sha256:b7b0986a3f50ad0973e7ddf5bb2ecf05d833530b12ed0580266dc07798af4b86 AS upstream
 
-FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:70318abd95aac5fd9f24cc7dd7a7c72b400cdada7b8c750cd3088be61d285707 AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:f8a78bed8dd70c18bfb7147d906a13b8089868a2a3241e5a8c6ee8e69044dc98 AS build
 ARG BEATS_VERSION=v9.6.0
 ARG BEATS_COMMIT=65c673ed2474c0d30a862712d7d5289c0f169e9a
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath
