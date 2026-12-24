@@ -1,0 +1,7 @@
+name: scratch weekly
+on: pull_request
+permissions: {}
+jobs:
+  weekly:
+    uses: ./.github/workflows/reuse-weekly.yml
+    permissions: {contents: read}
