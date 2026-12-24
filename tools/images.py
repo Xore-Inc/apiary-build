@@ -157,11 +157,18 @@ def collect(args) -> int:
     return 0
 
 
-def rewrite(digests: dict[str, str], files: re.Pattern) -> list[str]:
-    """Point every pin of a known image (`name` or `name:tag`) at its digest."""
+def rewrite(digests: dict[str, str], files: re.Pattern, hold: tuple[str, ...] = ()) -> list[str]:
+    """Point every pin of a known image (`name` or `name:tag`) at its digest.
+
+    Paths that start with a prefix in `hold` stay as they are.
+    """
     changed = []
     for path in git("ls-files").splitlines():
-        if not files.search(path) or (files is PIN_FILES and "/vendor/" in path):
+        if (
+            not files.search(path)
+            or path.startswith(hold)
+            or (files is PIN_FILES and "/vendor/" in path)
+        ):
             continue
         try:
             text = Path(path).read_text()
@@ -181,41 +188,39 @@ def rewrite(digests: dict[str, str], files: re.Pattern) -> list[str]:
     return changed
 
 
-def report_held(held: dict[str, str], digests: dict[str, str], files: re.Pattern) -> None:
+def report_held(lines: list[str]) -> None:
     """Name every held image that is behind, on stdout and in the text of the bump."""
-    behind = set()
+    if lines:
+        print("\n".join(lines))
+        if os.environ.get("RUNNER_TEMP"):
+            (Path(os.environ["RUNNER_TEMP"]) / "held.txt").write_text("\n".join(lines) + "\n")
+
+
+def behind(digests: dict[str, str], files: re.Pattern, prefix: tuple[str, ...]) -> list[str]:
+    """`path: name:tag` of every pin below `prefix` that is not at its digest."""
+    found = set()
     for path in git("ls-files").splitlines():
-        if files.search(path) and Path(path).is_file():
+        if files.search(path) and path.startswith(prefix) and Path(path).is_file():
             for m in PINS.finditer(Path(path).read_text(errors="replace")):
-                ref = f"{REGISTRY}/{m['name']}"
-                for key in (ref, ref + (m["tag"] or "")):
-                    if key in digests and not m[0].endswith(digests[key]):
-                        behind.add((key, digests[key], held[ref]))
-    lines = [
-        f"Not moved: {ref} ({reason}). Newest: {digest}" for ref, digest, reason in sorted(behind)
-    ]
-    print("\n".join(lines))
-    if lines and os.environ.get("RUNNER_TEMP"):
-        (Path(os.environ["RUNNER_TEMP"]) / "held.txt").write_text("\n".join(lines) + "\n")
-
-
-def split_held(digests: dict[str, str], held: dict[str, str]) -> tuple[dict, dict]:
-    """The digests that may move, and those of held images (`name` or `name:tag`)."""
-
-    def is_held(ref: str) -> bool:
-        return ref in held or ref.rpartition(":")[0] in held
-
-    return (
-        {ref: d for ref, d in digests.items() if not is_held(ref)},
-        {ref: d for ref, d in digests.items() if is_held(ref)},
-    )
+                name = f"{REGISTRY}/{m['name']}"
+                digest = digests.get(name + (m["tag"] or "")) or digests.get(name)
+                if digest and not m[0].endswith(digest):
+                    found.add(f"{path}: {name}{m['tag'] or ''}, newest is {digest}")
+    return sorted(found)
 
 
 def pin(args) -> int:
+    digests = json.loads(Path(args.digests).read_text())
     held = {reference(r): r["hold"] for r in load(Path(ROWS).read_text()) if r.get("hold")}
-    moving, stays = split_held(json.loads(Path(args.digests).read_text()), held)
+    moving = {ref: d for ref, d in digests.items() if ref not in held}
     print("\n".join(rewrite(moving, PIN_FILES)) or "every pin is current")
-    report_held(held, stays, PIN_FILES)
+    report_held(
+        [
+            f"Not moved ({reason}): {line}"
+            for ref, reason in held.items()
+            for line in behind({ref: digests[ref]} if ref in digests else {}, PIN_FILES, ("",))
+        ]
+    )
     return 0
 
 
@@ -229,13 +234,15 @@ def base(args) -> int:
     current = {ref: digest_of(ref) for ref in sorted(pinned)}
     for ref in [r for r, d in current.items() if d is None]:
         sys.exit(f"{ref} is pinned here but no longer published")
-    held = {f"{REGISTRY}/{name}": "moved by a person" for name in args.hold.split()}
-    unknown = [ref for ref in held if not any(p.startswith(ref + ":") for p in current)]
-    if unknown:
-        sys.exit(f"on hold, but not pinned here: {unknown}")
-    moving, stays = split_held(current, held)
-    print("\n".join(rewrite(moving, BASE_FILES)) or "every base image is current")
-    report_held(held, stays, BASE_FILES)
+    hold = tuple(args.hold.split())
+    for prefix in hold:
+        if not git("ls-files", "--", prefix):
+            sys.exit(f"on hold, but no such path: {prefix}")
+    print("\n".join(rewrite(current, BASE_FILES, hold)) or "every base image is current")
+    if hold:
+        report_held(
+            [f"Not moved (a person does): {line}" for line in behind(current, BASE_FILES, hold)]
+        )
     return 0
 
 
@@ -253,7 +260,7 @@ def main() -> int:
     p.add_argument("digests")
     p.set_defaults(run=pin)
     p = sub.add_parser("base")
-    p.add_argument("--hold", default="", help="names whose pins stay, e.g. 'base-keycloak'")
+    p.add_argument("--hold", default="", help="paths whose pins stay, e.g. stacks/keycloak/")
     p.set_defaults(run=base)
     args = parser.parse_args()
     return args.run(args)

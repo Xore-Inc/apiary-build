@@ -121,7 +121,7 @@ def test_a_held_image_is_named_and_not_moved(repo, monkeypatch, tmp_path_factory
         files(
             **{
                 ".github/images.yml": ROWS.replace("a/image\n", "a/image\n    hold: a decoy\n", 1),
-                "k/Dockerfile": f"FROM {kept}@{OLD}\n",
+                "k/Dockerfile": f"FROM {kept}@{OLD}\nFROM {BASE}@{OLD}\n",
             }
         )
     )
@@ -130,15 +130,17 @@ def test_a_held_image_is_named_and_not_moved(repo, monkeypatch, tmp_path_factory
     monkeypatch.setattr(sys, "argv", ["images.py", "pin", str(digests)])
     images.main()
     assert OLD in Path("a/stack.yml").read_text()
-    assert (temp / "held.txt").read_text() == f"Not moved: {A} (a decoy). Newest: {NEW}\n"
+    assert (temp / "held.txt").read_text() == (
+        f"Not moved (a decoy): a/stack.yml: {A}, newest is {NEW}\n"
+    )
 
     monkeypatch.setattr(images, "digest_of", lambda ref: NEW)
-    monkeypatch.setattr(sys, "argv", ["images.py", "base", "--hold", "base-keycloak"])
+    monkeypatch.setattr(sys, "argv", ["images.py", "base", "--hold", "k/"])
     images.main()
     assert Path("a/image/Dockerfile").read_text() == f"FROM {BASE}@{NEW}\n"
-    assert Path("k/Dockerfile").read_text() == f"FROM {kept}@{OLD}\n"
+    assert Path("k/Dockerfile").read_text() == f"FROM {kept}@{OLD}\nFROM {BASE}@{OLD}\n"
     assert kept in (temp / "held.txt").read_text()
 
-    monkeypatch.setattr(sys, "argv", ["images.py", "base", "--hold", "base-typo"])
-    with pytest.raises(SystemExit, match="not pinned here"):
+    monkeypatch.setattr(sys, "argv", ["images.py", "base", "--hold", "typo/"])
+    with pytest.raises(SystemExit, match="no such path"):
         images.main()
