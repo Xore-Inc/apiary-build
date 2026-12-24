@@ -10,6 +10,9 @@ ghcr.io/xore-inc/base-<name>:<tag>. base-images.yml drives this script:
   bump-upstream DIR SHA   re-pin DIR's FROM line to upstream@SHA
   plan                    decide which definitions to rebuild (JSON list for
                           the build matrix, reasons on stderr)
+  same-packages NEW OLD   exit 0 when no package differs (age rebuilds)
+  bump-compilers          point the definitions at the newest compiler images: a
+                          Go program carries the standard library it was built with
   definition-hash DIR     sha256 of DIR's Dockerfile (stamped on each build as
                           the apiary.base-image.definition label)
 
@@ -24,13 +27,23 @@ import json
 import re
 import subprocess
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import packages
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = REPO_ROOT / "base-images" / "images.yml"
 REGISTRY = "ghcr.io/xore-inc"
+
+# Definitions whose output other definitions compile into their own image.
+COMPILERS = ("golang",)
+# A rebuild also brings what no scanner reports yet, so no image gets older than this. At most
+# AGED_PER_RUN a day, oldest first: the definitions were built in groups and would otherwise all
+# be due in the same night.
+MAX_AGE = timedelta(days=14)
+AGED_PER_RUN = 4
 
 FROM_RE = re.compile(r"^(FROM\s+(?:--platform=\S+\s+)?)(\S+)", re.M)
 
@@ -76,8 +89,14 @@ def definition_hash(row: dict) -> str:
     return hashlib.sha256((REPO_ROOT / row["dockerfile"]).read_bytes()).hexdigest()
 
 
-def fixable_findings(ref: str) -> int | None:
-    """Fixable CRITICAL/HIGH rows with the gate's flags; None = not measured."""
+def fixable_findings(ref: str) -> tuple[int, int] | None:
+    """Fixable findings a rebuild answers; None = not measured.
+
+    First the CRITICAL/HIGH rows with the gate's flags. Then the MEDIUM rows of the
+    distribution's packages: an upgrade in the rebuild installs those fixes. A MEDIUM finding in
+    a program or library that the vendor bundles stays after a rebuild, so it is no reason for
+    one; it goes when the upstream tag moves.
+    """
     proc = subprocess.run(
         [
             "trivy",
@@ -86,7 +105,7 @@ def fixable_findings(ref: str) -> int | None:
             "--scanners",
             "vuln",
             "--severity",
-            "CRITICAL,HIGH",
+            "CRITICAL,HIGH,MEDIUM",
             "--ignore-unfixed",
             "--format",
             "json",
@@ -97,11 +116,17 @@ def fixable_findings(ref: str) -> int | None:
     )
     if proc.returncode != 0:
         return None
-    doc = json.loads(proc.stdout or "{}")
-    return sum(len(r.get("Vulnerabilities") or []) for r in doc.get("Results") or [])
+    gated = medium = 0
+    for result in json.loads(proc.stdout or "{}").get("Results") or []:
+        for row in result.get("Vulnerabilities") or []:
+            if row["Severity"] != "MEDIUM":
+                gated += 1
+            elif result.get("Class") == "os-pkgs":
+                medium += 1
+    return gated, medium
 
 
-def image_label(ref: str, key: str) -> str | None:
+def inspect_image(ref: str) -> dict | None:
     # skopeo refuses a reference that carries both a tag and a digest
     # ("invalid reference format"); the digest alone names the same image.
     name, _, digest = ref.partition("@")
@@ -110,7 +135,22 @@ def image_label(ref: str, key: str) -> str | None:
     proc = subprocess.run(["skopeo", "inspect", f"docker://{ref}"], capture_output=True, text=True)
     if proc.returncode != 0:
         return None
-    return (json.loads(proc.stdout).get("Labels") or {}).get(key)
+    return json.loads(proc.stdout)
+
+
+def image_label(ref: str, key: str) -> str | None:
+    return ((inspect_image(ref) or {}).get("Labels") or {}).get(key)
+
+
+def age(row: dict, now: datetime) -> timedelta:
+    """Age of the newest clean build; 0 when unknown.
+
+    `<tag>-newest` names it. The tag itself stays on the older image when a rebuild changed no
+    package, and the image would be due again every night.
+    """
+    ref = f"{row['image']}:{row['tag']}"
+    created = ((inspect_image(f"{ref}-newest") or inspect_image(ref)) or {}).get("Created")
+    return now - datetime.fromisoformat(created) if created else timedelta(0)
 
 
 # What a pull request builds when it changes the loop but no definition.
@@ -148,16 +188,17 @@ def cmd_plan(rows: list[dict], args) -> int:
     definition      the published image was built from a different Dockerfile
     upstream        the upstream tag now resolves to a newer digest
     findings        the published image has fixable CRITICAL/HIGH findings now
+    medium          ... or fixable MEDIUM ones in the distribution's packages
     not-measured    the published image could not be scanned or inspected
-
-    Nothing else triggers a rebuild, so an unchanged clean image is not
-    re-pinned (and redeployed) just because a week passed.
+    age             the newest build is older than MAX_AGE (the AGED_PER_RUN oldest per run).
+                    The tag moves only when a package changed, so nothing is redeployed just
+                    because two weeks passed.
     """
     if args.changed_since:
         rows = changed_since(rows, args.changed_since)
     if args.only:
         rows = [by_dir(rows, args.only)]
-    plan = []
+    plan, aged, now = [], [], datetime.now(UTC)
     for row in rows:
         pinned = pinned_from(row).split("@", 1)[1]
         current = resolve_digest(row["upstream"])
@@ -173,27 +214,60 @@ def cmd_plan(rows: list[dict], args) -> int:
                 reasons.append("not-measured")
             elif label != definition_hash(row):
                 reasons.append("definition")
-            n = fixable_findings(ref)
-            if n is None:
+            found = fixable_findings(ref)
+            if found is None:
                 reasons.append("not-measured")
-            elif n:
-                reasons.append(f"findings ({n})")
+            else:
+                if found[0]:
+                    reasons.append(f"findings ({found[0]})")
+                if found[1]:
+                    reasons.append(f"medium ({found[1]})")
         if current != pinned:
             reasons.append(f"upstream ({pinned[7:19]} -> {current[7:19]})")
-        print(
-            f"{row['dir']}: {', '.join(reasons) or 'current and clean, skipped'}", file=sys.stderr
-        )
+        entry = {
+            "dir": row["dir"],
+            "image": row["image"],
+            "tag": row["tag"],
+            "upstream_digest": current if current != pinned else "",
+            "reasons": ", ".join(reasons),
+            "aged": False,
+        }
         if reasons:
-            plan.append(
-                {
-                    "dir": row["dir"],
-                    "image": row["image"],
-                    "tag": row["tag"],
-                    "upstream_digest": current if current != pinned else "",
-                    "reasons": ", ".join(reasons),
-                }
-            )
+            plan.append(entry)
+        elif (old := age(row, now)) > MAX_AGE:
+            aged.append((old, entry | {"aged": True, "reasons": f"age ({old.days} days)"}))
+            continue
+        print(f"{row['dir']}: {entry['reasons'] or 'current and clean, skipped'}", file=sys.stderr)
+    aged.sort(key=lambda item: item[0], reverse=True)
+    for number, (_, entry) in enumerate(aged):
+        due = number < AGED_PER_RUN
+        later = "" if due else ", left for a later run"
+        print(f"{entry['dir']}: {entry['reasons']}{later}", file=sys.stderr)
+        if due:
+            plan.append(entry)
     print(json.dumps(plan))
+    return 0
+
+
+def cmd_same_packages(_rows: list[dict], args) -> int:
+    changed = packages.changed(packages.scan(args.old), packages.scan(args.new))
+    print("\n".join(changed) or "no package changed")
+    return 1 if changed else 0
+
+
+def cmd_bump_compilers(rows: list[dict], _args) -> int:
+    """The changed Dockerfile gives a definition a new hash, so the next run builds it."""
+    for compiler in (r for r in rows if r["name"] in COMPILERS):
+        ref = f"{compiler['image']}:{compiler['tag']}"
+        digest = resolve_digest(ref)
+        pin = re.compile(rf"{re.escape(ref)}@sha256:[0-9a-f]{{64}}")
+        for row in rows:
+            path = REPO_ROOT / row["dockerfile"]
+            text = path.read_text()
+            new = pin.sub(f"{ref}@{digest}", text)
+            if new != text:
+                path.write_text(new)
+                print(f"{row['dockerfile']}: {ref}@{digest}")
     return 0
 
 
@@ -230,6 +304,10 @@ def main(argv: list[str] | None = None) -> int:
     pl.add_argument("--force", action="store_true")
     pl.add_argument("--changed-since", metavar="REV")
     pl.add_argument("--only", metavar="DIR", help="rebuild this one definition")
+    s = sub.add_parser("same-packages")
+    s.add_argument("new")
+    s.add_argument("old")
+    sub.add_parser("bump-compilers")
     h = sub.add_parser("definition-hash")
     h.add_argument("dir")
     args = p.parse_args(argv)
@@ -238,6 +316,8 @@ def main(argv: list[str] | None = None) -> int:
         "matrix": cmd_matrix,
         "bump-upstream": cmd_bump_upstream,
         "plan": cmd_plan,
+        "same-packages": cmd_same_packages,
+        "bump-compilers": cmd_bump_compilers,
         "definition-hash": cmd_definition_hash,
     }[args.cmd](rows, args)
 

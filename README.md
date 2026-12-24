@@ -44,7 +44,7 @@ images:
     smoke: addons/endlessh/smoke.sh # optional; gets IMAGE, must exit 0
 ```
 
-`dockerfile`, `stamp` (passes `GIT_SHA`) and `findings` (a reason to accept fixable vulnerabilities) are optional.
+`dockerfile`, `stamp` (passes `GIT_SHA`), `findings` (a reason to accept fixable vulnerabilities) and `hold` (a reason why a person moves the pin; the bump only names the new digest) are optional.
 
 - **Pull request:** builds, tests and scans the images whose context or row changed.
 - **Push to main:** publishes the images whose source isn't in the registry yet, with SBOM, provenance and attestation, then pushes a branch `bump/images-<run>` that pins the new digests in every YAML and JSON file.
@@ -69,11 +69,11 @@ A `stack.yml` outside `stacks/<name>/` names its stack with a top-level `x-apiar
 
 ## Base images
 
-`base-images/images.yml` lists them, and `base-images/README.md` says where they differ from upstream. The workflow checks every day at 02:20 UTC and rebuilds an image when its Dockerfile changed, its upstream tag moved, or a fixable critical or high vulnerability was published. An image that is still vulnerable after the rebuild fails its row and keeps its tag on the previous image, so no repository pins it. `gh workflow run base-images.yml -f only=<folder>` rebuilds one image.
+`base-images/images.yml` lists them, and `base-images/README.md` says where they differ from upstream. The workflow checks every day at 02:20 UTC and rebuilds an image when its Dockerfile changed, its upstream tag moved, or a fixable vulnerability was published: critical or high anywhere, medium in the distribution's packages. It also rebuilds images whose newest build is 14 days old, at most four a day; such a rebuild moves the tag only when a package changed. A new compiler image (`base-golang`) also moves in the definitions that build with it. An image that is still vulnerable after the rebuild fails its row and keeps its tag on the previous image, so no repository pins it. `gh workflow run base-images.yml -f only=<folder>` rebuilds one image.
 
 APIARY still publishes these images. The repository variable `PUBLISH_BASE_IMAGES=true` moves that here at the hand-over; until then this repository only plans and tests them.
 
-Each repository moves its own pins with `reuse-base-pins.yml`, on a schedule after that build.
+Each repository moves its own pins with `reuse-base-pins.yml`, on a schedule after that build. Its input `hold` names the images whose pins a person moves.
 
 ## History
 

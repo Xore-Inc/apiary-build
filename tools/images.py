@@ -10,6 +10,7 @@
       stamp: true                       # optional: pass GIT_SHA as a build argument
       smoke: addons/endlessh/smoke.sh   # optional: run with IMAGE=<reference> before publishing
       findings: "reason"                # optional: report fixable findings without failing
+      hold: "reason"                    # optional: a person moves its pin, `pin` only reports it
 
   plan     the rows to build, as a JSON matrix
   collect  the published digest of every row, as JSON
@@ -40,13 +41,14 @@ import yaml
 REGISTRY = "ghcr.io/xore-inc"
 ROWS = ".github/images.yml"
 DIGEST = r"sha256:[0-9a-f]{64}"
-KEYS = {"image", "context", "dockerfile", "stamp", "smoke", "findings"}
+KEYS = {"image", "context", "dockerfile", "stamp", "smoke", "findings", "hold"}
 PINS = re.compile(rf"{re.escape(REGISTRY)}/(?P<name>[a-z0-9._-]+)(?P<tag>:[\w.-]+)?@{DIGEST}")
 PIN_FILES = re.compile(r"\.(ya?ml|json)$")
-# Where a base image is used. Not JSON: the render command rewrites generated files, and the
-# rest (approved models, benchmark records) states facts that a bump must not change.
+# Where a base image is used, vendored trees included: only references to our own images move.
+# Not JSON: the render command rewrites generated files, and the rest (approved models, benchmark
+# records) states facts that a bump must not change.
 BASE_FILES = re.compile(
-    r"^(?!docs/|(?:.*/)?(?:tests?|vendor)/)"
+    r"^(?!docs/|(?:.*/)?tests?/)"
     r"(?:.*/)?(?:(?:Dockerfile|Containerfile)[^/]*|[^/]*(?:\.(?:ya?ml|sh|service|py)|\.env\.example))$"
 )
 
@@ -159,7 +161,7 @@ def rewrite(digests: dict[str, str], files: re.Pattern) -> list[str]:
     """Point every pin of a known image (`name` or `name:tag`) at its digest."""
     changed = []
     for path in git("ls-files").splitlines():
-        if not files.search(path) or "/vendor/" in path:
+        if not files.search(path) or (files is PIN_FILES and "/vendor/" in path):
             continue
         try:
             text = Path(path).read_text()
@@ -179,9 +181,41 @@ def rewrite(digests: dict[str, str], files: re.Pattern) -> list[str]:
     return changed
 
 
+def report_held(held: dict[str, str], digests: dict[str, str], files: re.Pattern) -> None:
+    """Name every held image that is behind, on stdout and in the text of the bump."""
+    behind = set()
+    for path in git("ls-files").splitlines():
+        if files.search(path) and Path(path).is_file():
+            for m in PINS.finditer(Path(path).read_text(errors="replace")):
+                ref = f"{REGISTRY}/{m['name']}"
+                for key in (ref, ref + (m["tag"] or "")):
+                    if key in digests and not m[0].endswith(digests[key]):
+                        behind.add((key, digests[key], held[ref]))
+    lines = [
+        f"Not moved: {ref} ({reason}). Newest: {digest}" for ref, digest, reason in sorted(behind)
+    ]
+    print("\n".join(lines))
+    if lines and os.environ.get("RUNNER_TEMP"):
+        (Path(os.environ["RUNNER_TEMP"]) / "held.txt").write_text("\n".join(lines) + "\n")
+
+
+def split_held(digests: dict[str, str], held: dict[str, str]) -> tuple[dict, dict]:
+    """The digests that may move, and those of held images (`name` or `name:tag`)."""
+
+    def is_held(ref: str) -> bool:
+        return ref in held or ref.rpartition(":")[0] in held
+
+    return (
+        {ref: d for ref, d in digests.items() if not is_held(ref)},
+        {ref: d for ref, d in digests.items() if is_held(ref)},
+    )
+
+
 def pin(args) -> int:
-    changed = rewrite(json.loads(Path(args.digests).read_text()), PIN_FILES)
-    print("\n".join(changed) or "every pin is current")
+    held = {reference(r): r["hold"] for r in load(Path(ROWS).read_text()) if r.get("hold")}
+    moving, stays = split_held(json.loads(Path(args.digests).read_text()), held)
+    print("\n".join(rewrite(moving, PIN_FILES)) or "every pin is current")
+    report_held(held, stays, PIN_FILES)
     return 0
 
 
@@ -195,7 +229,13 @@ def base(args) -> int:
     current = {ref: digest_of(ref) for ref in sorted(pinned)}
     for ref in [r for r, d in current.items() if d is None]:
         sys.exit(f"{ref} is pinned here but no longer published")
-    print("\n".join(rewrite(current, BASE_FILES)) or "every base image is current")
+    held = {f"{REGISTRY}/{name}": "moved by a person" for name in args.hold.split()}
+    unknown = [ref for ref in held if not any(p.startswith(ref + ":") for p in current)]
+    if unknown:
+        sys.exit(f"on hold, but not pinned here: {unknown}")
+    moving, stays = split_held(current, held)
+    print("\n".join(rewrite(moving, BASE_FILES)) or "every base image is current")
+    report_held(held, stays, BASE_FILES)
     return 0
 
 
@@ -213,6 +253,7 @@ def main() -> int:
     p.add_argument("digests")
     p.set_defaults(run=pin)
     p = sub.add_parser("base")
+    p.add_argument("--hold", default="", help="names whose pins stay, e.g. 'base-keycloak'")
     p.set_defaults(run=base)
     args = parser.parse_args()
     return args.run(args)
