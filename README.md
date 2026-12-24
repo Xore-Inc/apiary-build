@@ -31,6 +31,21 @@ jobs:
     permissions: {contents: write, packages: write, id-token: write, attestations: write}
 ```
 
+What a pin does not move by itself, a second workflow calls on a schedule:
+
+```yaml
+# .github/workflows/weekly.yml
+name: Weekly checks
+on:
+  schedule: [{cron: "15 4 * * 1"}]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  weekly:
+    uses: Xore-Inc/apiary-build/.github/workflows/reuse-weekly.yml@<commit>
+    permissions: {contents: read}
+```
+
 Dependabot moves `<commit>`. Add the module's own tests as further jobs and one last job that needs them all; that last job is the required check.
 
 ### Images
@@ -77,6 +92,20 @@ A `stack.yml` outside `stacks/<name>/` names its stack with a top-level `x-apiar
 ### Safety exceptions
 
 `tools/safety.py` refuses secrets, private files and the addresses of our own deployment. Decoy files and test values go into `.github/safety.yml` with a reason. An exception that matches nothing fails the check.
+
+### Checks and their lists
+
+The gates run these on every module, each on the tracked files; each script explains itself. What a module needs on purpose it lists in its `.github/`, with the reason:
+
+| Check | When | List in the module |
+|---|---|---|
+| Python locks match their requirements (`python-locks.sh`) | every run | `python-locks`: one entry per lock; a lock without one fails |
+| Compose and stack files grant no more than listed (`check-compose-misconfig.py`) | every run | `compose-exceptions.yml`: `file`, `service`, `rule`, `reason`; an entry that matches nothing fails |
+| Stack conventions (`check-swarm-stacks.py`) | every run | `config-versions.json`: `check-swarm-stacks.py --record-configs` |
+| Backend worker loops boot, `Z` timestamps are UTC, relative links resolve | every run | |
+| Workflows: actionlint, zizmor, full version comments on pins | every run | |
+| No new vulnerable dependency; no added or changed base image with more findings | pull request | |
+| Audit of all dependencies (`dependency-audit.sh`), scan of all base images | weekly | |
 
 ## Base images
 

@@ -1,0 +1,67 @@
+name: Weekly checks (reusable)
+
+# What changes without a commit: an advisory published for a package or a base image that a
+# repository pinned months ago. Call it on a schedule. The caller grants contents: read.
+on:
+  workflow_call:
+
+permissions: {}
+
+env:
+  TOOLS: .apiary-build/tools
+
+jobs:
+  dependencies:
+    name: Audit dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Xore-Inc/apiary-build
+          ref: ${{ job.workflow_sha }}
+          path: .apiary-build
+          persist-credentials: false
+      - name: Audit lockfiles and manifests
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/dependency-audit"
+          code=0
+          "$TOOLS/dependency-audit.sh" "$out" || code=$?
+          if [ -f "$out/summary.txt" ]; then
+            {
+              echo '### Dependency audit'
+              echo '```'
+              cat "$out/summary.txt"
+              echo '```'
+            } >>"$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$code"
+
+  base-images:
+    name: Scan base images
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Xore-Inc/apiary-build
+          ref: ${{ job.workflow_sha }}
+          path: .apiary-build
+          persist-credentials: false
+      - name: Every base image the repository pulls is clean
+        run: |
+          set -euo pipefail
+          "$TOOLS/ci-retry.sh" -- python3 -m pip install -q pyyaml
+          trivy=$("$TOOLS/install-trivy.sh" --print-path)
+          PATH="$(dirname "$trivy"):$PATH" python3 "$TOOLS/check-base-image-gate.py" --mode full
