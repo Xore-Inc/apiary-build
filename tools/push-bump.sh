@@ -5,7 +5,9 @@ set -euo pipefail
 
 kind=$1
 title=$2
+held="$RUNNER_TEMP/held.txt" # from images.py: images whose pin a person moves
 if git diff --quiet; then
+  [ ! -f "$held" ] || cat "$held" >>"$GITHUB_STEP_SUMMARY"
   echo "Every pin is current." | tee -a "$GITHUB_STEP_SUMMARY"
   exit 0
 fi
@@ -19,6 +21,10 @@ git switch -q -c "$branch"
   echo "From $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Only digests change:"
   echo
   git diff --name-only | sed 's/^/- /'
+  [ ! -f "$held" ] || {
+    echo
+    cat "$held"
+  }
   echo
   echo "After the merge, deploy each stack listed above."
 } >"$RUNNER_TEMP/message"

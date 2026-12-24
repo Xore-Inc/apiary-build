@@ -3,11 +3,13 @@ name: Base images
 # base-images/<dir>/Dockerfile is an upstream image plus the package fixes its distribution
 # already ships. This workflow builds each as ghcr.io/xore-inc/base-<name>:<tag>, writes a
 # digest-bound SBOM and scans it. A derived image is clean only until the next advisory, so the
-# plan job checks daily and rebuilds a definition when the published image has fixable
-# CRITICAL/HIGH findings, its upstream tag moved, or its Dockerfile changed.
+# plan job checks daily and rebuilds a definition when the published image has fixable findings
+# (CRITICAL/HIGH, or MEDIUM in the distribution's packages), its upstream tag moved, its
+# Dockerfile changed, or its newest build is 14 days old (a few per day).
 #
 # The repositories that use the images re-pin themselves (reuse-base-pins.yml). Here, only the
-# upstream digest in a Dockerfile moves, as a branch bump/upstream-<run id>.
+# digests of the upstream and the compiler image in a Dockerfile move, as a branch
+# bump/upstream-<run id>.
 on:
   schedule:
     - cron: "20 2 * * *"
@@ -26,6 +28,7 @@ on:
     paths:
       - "base-images/**"
       - "tools/base_images.py"
+      - "tools/packages.py"
       - ".github/workflows/base-images.yml"
   pull_request:
 
@@ -146,14 +149,26 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/out"
           tools/generate-image-sbom.sh --image "$REF" --out "$RUNNER_TEMP/out/${{ matrix.dir }}.sbom.json"
+      # A rebuild for its age alone moves the tag, and with it the pins, only when it brought
+      # something. `<tag>-newest` always names the newest clean build, for the next age check.
       - name: Move the tag to the clean image
         if: github.event_name != 'pull_request'
         env:
           IMAGE: ${{ matrix.image }}
           TAG: ${{ matrix.tag }}
           DIGEST: ${{ steps.build.outputs.digest }}
+          AGED: ${{ matrix.aged }}
         run: |
           set -euo pipefail
+          if [ "$AGED" = true ]; then
+            python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
+            if python3 tools/base_images.py same-packages "$IMAGE@$DIGEST" "$IMAGE:$TAG"; then
+              docker buildx imagetools create --prefer-index=false -t "$IMAGE:$TAG-newest" "$IMAGE@$DIGEST"
+              echo "No package changed, $IMAGE:$TAG stays." >>"$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          docker buildx imagetools create --prefer-index=false -t "$IMAGE:$TAG-newest" "$IMAGE@$DIGEST"
           docker buildx imagetools create --prefer-index=false -t "$IMAGE:$TAG" "$IMAGE@$DIGEST"
           now=$(docker buildx imagetools inspect "$IMAGE:$TAG" --format '{{json .Manifest}}' | jq -r .digest)
           [ "$now" = "$DIGEST" ] || { echo "::error::$IMAGE:$TAG is $now, not $DIGEST"; exit 1; }
@@ -173,7 +188,7 @@ jobs:
           path: ${{ runner.temp }}/out/
 
   upstream:
-    name: Push the new upstream digests
+    name: Push the new upstream and compiler digests
     needs: [plan, build]
     # A row whose scan fails uploads no digest and stays red in this run, so one image an
     # upstream has not fixed yet doesn't hold back the rest.
@@ -199,6 +214,7 @@ jobs:
           python3 -c 'import yaml' 2>/dev/null || pip install --quiet pyyaml
           find "$IN" -name '*.digest.json' -print0 | xargs -0r jq -r 'select(.upstream_digest != "") | "\(.dir) \(.upstream_digest)"' |
             while read -r dir digest; do python3 tools/base_images.py bump-upstream "$dir" "$digest"; done
+          python3 tools/base_images.py bump-compilers
           tools/push-bump.sh upstream "chore(images): newest upstream images"
 
   gate:

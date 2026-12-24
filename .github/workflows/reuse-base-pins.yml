@@ -11,6 +11,11 @@ on:
         type: string
         default: ""
 
+      hold:
+        description: Base images whose pins a person moves, separated by spaces (base-keycloak)
+        type: string
+        default: ""
+
 permissions: {}
 
 env:
@@ -38,10 +43,11 @@ jobs:
       - name: Move the pins
         env:
           RENDER: ${{ inputs.render }}
+          HOLD: ${{ inputs.hold }}
         run: |
           set -euo pipefail
           echo .apiary-build >>.git/info/exclude
           "$TOOLS/ci-retry.sh" -- python3 -m pip install -q pyyaml
-          python3 "$TOOLS/images.py" base
+          python3 "$TOOLS/images.py" base --hold "$HOLD"
           "$TOOLS/render.sh"
           "$TOOLS/push-bump.sh" base "chore(images): newest base images"

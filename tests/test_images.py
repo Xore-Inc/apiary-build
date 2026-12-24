@@ -92,12 +92,12 @@ def test_base_covers_scripts_and_leaves_records_tests_and_docs_alone():
         "a/queue.py",
         "a/x.sh",
         "a/.env.example",
+        "a/vendor/Dockerfile",
     ]
     kept = [
         "docs/a.yml",
         "a/tests/x.py",
         "test/x.sh",
-        "a/vendor/Dockerfile",
         "a/models.json",
         "a.md",
     ]
@@ -111,3 +111,34 @@ def test_base_moves_every_pinned_base_image(repo, monkeypatch):
     images.main()
     assert Path("a/image/Dockerfile").read_text() == f"FROM {BASE}@{NEW}\n"
     assert OLD in Path("a/stack.yml").read_text()
+
+
+def test_a_held_image_is_named_and_not_moved(repo, monkeypatch, tmp_path_factory, capsys):
+    temp = tmp_path_factory.mktemp("runner")
+    monkeypatch.setenv("RUNNER_TEMP", str(temp))
+    kept = "ghcr.io/xore-inc/base-keycloak:26"
+    repo(
+        files(
+            **{
+                ".github/images.yml": ROWS.replace("a/image\n", "a/image\n    hold: a decoy\n", 1),
+                "k/Dockerfile": f"FROM {kept}@{OLD}\n",
+            }
+        )
+    )
+    digests = temp / "digests.json"
+    digests.write_text(json.dumps({A: NEW}))
+    monkeypatch.setattr(sys, "argv", ["images.py", "pin", str(digests)])
+    images.main()
+    assert OLD in Path("a/stack.yml").read_text()
+    assert (temp / "held.txt").read_text() == f"Not moved: {A} (a decoy). Newest: {NEW}\n"
+
+    monkeypatch.setattr(images, "digest_of", lambda ref: NEW)
+    monkeypatch.setattr(sys, "argv", ["images.py", "base", "--hold", "base-keycloak"])
+    images.main()
+    assert Path("a/image/Dockerfile").read_text() == f"FROM {BASE}@{NEW}\n"
+    assert Path("k/Dockerfile").read_text() == f"FROM {kept}@{OLD}\n"
+    assert kept in (temp / "held.txt").read_text()
+
+    monkeypatch.setattr(sys, "argv", ["images.py", "base", "--hold", "base-typo"])
+    with pytest.raises(SystemExit, match="not pinned here"):
+        images.main()
