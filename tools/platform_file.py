@@ -40,7 +40,7 @@ def stack_files() -> list[str]:
         p
         for p in out.splitlines()
         if re.search(r"(^|/)stack\.ya?ml$", p)
-        and not re.search(r"/(generated|fixtures|_?template)/", p)
+        and not re.search(r"/(generated|fixtures?|_?template)/", p)
     )
 
 

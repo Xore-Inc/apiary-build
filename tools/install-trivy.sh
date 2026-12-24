@@ -103,7 +103,7 @@ bin=$bindir/trivy
 # instead of re-downloading 40-odd MiB. Version-matched, so a stale
 # RUNNER_TEMP from a previous pin is replaced rather than reused.
 if [ -x "$bin" ] && "$bin" --version 2>/dev/null | grep -qx "Version: $version"; then
-  echo "install-trivy: reusing $bin (trivy $version)"
+  echo "install-trivy: reusing $bin (trivy $version)" >&2
 else
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT

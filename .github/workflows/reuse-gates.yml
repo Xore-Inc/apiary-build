@@ -1,7 +1,9 @@
 name: Gates (reusable)
 
 # The checks every repository has: no assistant attribution, no secrets, clean scripts and
-# workflows, and a current platform.json. The caller grants contents: read, pull-requests: read.
+# workflows, a current platform.json, stacks, Compose files and Python locks that keep the
+# rules, and no new vulnerable dependency or base image. The caller grants contents: read,
+# pull-requests: read.
 on:
   workflow_call:
     inputs:
@@ -74,6 +76,22 @@ jobs:
         env:
           SHELLCHECK_OPTS: -S warning
         run: actionlint -color
+      - name: Workflow security (zizmor)
+        if: ${{ !cancelled() }}
+        run: |
+          [ -d .github/workflows ] || exit 0
+          zizmor --offline --min-severity medium .github/workflows
+      - name: Action pins name their version
+        if: ${{ !cancelled() }}
+        run: |
+          # zizmor reads the SHA and ignores the comment, so a comment can say the wrong
+          # version. apiary-build is ours and has no releases.
+          if grep -nEo 'uses: +[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+@[0-9a-f]{40}( *# *[^ ]+)?' .github/workflows/*.yml |
+            grep -vE 'uses: +Xore-Inc/apiary-build/' |
+            grep -vE '@[0-9a-f]{40} *# *v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::action pin without a full '# vX.Y.Z' comment"
+            exit 1
+          fi
       - name: Shell format (shfmt)
         if: ${{ !cancelled() }}
         run: |
@@ -102,3 +120,75 @@ jobs:
           set -euo pipefail
           "$TOOLS/render.sh"
           git diff --exit-code || { echo "::error::generated files are out of date"; exit 1; }
+
+  policy:
+    name: Stacks, Compose files, locks and docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Xore-Inc/apiary-build
+          ref: ${{ job.workflow_sha }}
+          path: .apiary-build
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.10"
+          enable-cache: false
+      - run: '"$TOOLS/ci-retry.sh" -- python3 -m pip install -q pyyaml'
+      - name: Python locks match their requirements
+        if: ${{ !cancelled() }}
+        run: '"$TOOLS/python-locks.sh"'
+      - name: Compose files grant no more than listed
+        if: ${{ !cancelled() }}
+        run: python3 "$TOOLS/check-compose-misconfig.py"
+      - name: Swarm stack conventions
+        if: ${{ !cancelled() }}
+        run: python3 "$TOOLS/check-swarm-stacks.py"
+      - name: Backend worker loops boot
+        if: ${{ !cancelled() }}
+        run: python3 "$TOOLS/check-backend-boot-contract.py"
+      - name: Z timestamps are UTC
+        if: ${{ !cancelled() }}
+        run: python3 "$TOOLS/check-timestamp-utc.py"
+      - name: Relative links in the documents resolve
+        if: ${{ !cancelled() }}
+        run: python3 "$TOOLS/check-doc-links.py"
+
+  added:
+    name: New dependencies and base images
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      # A pull request is checked out as its merge commit, so HEAD^1 is its base.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Xore-Inc/apiary-build
+          ref: ${{ job.workflow_sha }}
+          path: .apiary-build
+          persist-credentials: false
+      - name: No new dependency with a known advisory
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: moderate
+          comment-summary-in-pr: never
+      - name: No base image that is worse than before
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          "$TOOLS/ci-retry.sh" -- python3 -m pip install -q pyyaml
+          trivy=$("$TOOLS/install-trivy.sh" --print-path)
+          PATH="$(dirname "$trivy"):$PATH" python3 "$TOOLS/check-base-image-gate.py" --mode pr --base-rev HEAD^1
