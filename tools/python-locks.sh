@@ -98,7 +98,8 @@ compile() { # requirements out [extra flags...]
     --output-file "$out"
 }
 
-packages() { grep -v '^#' "$1" | grep -v '^[[:space:]]*$'; }
+# Comments, the "# via" notes with their paths among them, are not packages.
+packages() { grep -vE '^[[:space:]]*#' "$1" | grep -v '^[[:space:]]*$'; }
 
 drift=0
 for entry in "${locks[@]}"; do
