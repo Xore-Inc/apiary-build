@@ -147,3 +147,10 @@ def test_base_images_of_dockerfiles_compose_and_stacks_are_listed(repo):
     )
     listed = run("list-docker-base-images.py").stdout.split()
     assert listed == ["debian:1", "ghcr.io/xore-inc/base-redis:8", "traefik:1"]
+
+
+def test_a_config_file_outside_the_stack_directory_is_not_read(repo):
+    text = stack() + "configs:\n  c: {external: true, name: c_v1, x-apiary-file: ../../secret}\n"
+    repo({"stacks/web/stack.yml": text, "secret": "1\n"})
+    assert run("check-swarm-stacks.py", "--record-configs").returncode == 1
+    assert Path(".github/config-versions.json").read_text() == "{}\n"

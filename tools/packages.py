@@ -12,7 +12,7 @@ def scan(ref: str) -> dict[str, list[str]]:
     run = subprocess.run(
         [
             *("trivy", "image", "--quiet", "--scanners", "vuln", "--list-all-pkgs"),
-            *("--timeout", "30m", "--format", "json", ref),
+            *("--timeout", "30m", "--format", "json", "--", ref),
         ],
         capture_output=True,
         text=True,
