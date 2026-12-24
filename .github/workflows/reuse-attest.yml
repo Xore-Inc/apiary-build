@@ -1,0 +1,51 @@
+name: Attest (reusable)
+
+# Signs the build provenance of the digests an earlier job of the calling run has published.
+# It is a job of its own, so that no job which builds or runs repository code holds the signing
+# rights, and it never runs for a pull request.
+#
+# The caller grants: id-token: write, attestations: write.
+# Each publishing job uploads one artifact named attest-<image>: a <name>.sha256 file with the line
+# "<digest without sha256:>  <image name without tag>".
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  attest:
+    name: Sign build provenance
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: attest-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/attest
+      # A row that failed uploaded nothing; the others are signed all the same.
+      - name: Collect the published digests
+        id: subjects
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=("$RUNNER_TEMP"/attest/*.sha256)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "Nothing was published."
+            exit 0
+          fi
+          sort -u "${files[@]}" >"$RUNNER_TEMP/subjects.sha256"
+          if grep -Evx '[0-9a-f]{64}  ghcr\.io/[a-z0-9._/-]+' "$RUNNER_TEMP/subjects.sha256"; then
+            echo "::error::the lines above don't name a published image"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/subjects.sha256"
+          echo "found=true" >>"$GITHUB_OUTPUT"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        if: steps.subjects.outputs.found == 'true'
+        with:
+          subject-checksums: ${{ runner.temp }}/subjects.sha256

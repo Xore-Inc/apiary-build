@@ -1,0 +1,43 @@
+"""Only reuse-attest.yml signs, never for a pull request, and every publisher goes through it."""
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
+SIGNING = {"id-token", "attestations"}
+
+
+def jobs():
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        for name, job in yaml.safe_load(path.read_text())["jobs"].items():
+            yield path.name, name, job
+
+
+def test_no_job_with_steps_signs_except_the_attest_job():
+    holders = [
+        (file, name)
+        for file, name, job in jobs()
+        if "steps" in job and SIGNING & set(job.get("permissions", {}))
+    ]
+    assert holders == [("reuse-attest.yml", "attest")]
+
+
+def test_the_attest_job_is_closed_to_pull_requests():
+    job = yaml.safe_load((WORKFLOWS / "reuse-attest.yml").read_text())["jobs"]["attest"]
+    assert job["if"].startswith("github.event_name != 'pull_request' && ")
+    assert "refs/heads/main" in job["if"]
+
+
+@pytest.mark.parametrize("file", ["reuse-images.yml", "base-images.yml"])
+def test_every_publisher_signs_what_it_published(file):
+    workflow = yaml.safe_load((WORKFLOWS / file).read_text())["jobs"]
+    uploads = [
+        step["with"]["name"]
+        for step in workflow["build"]["steps"]
+        if step.get("uses", "").startswith("actions/upload-artifact@")
+    ]
+    assert any(name.startswith("attest-") for name in uploads)
+    assert workflow["attest"]["uses"] == "./.github/workflows/reuse-attest.yml"
+    assert "attest" in workflow["gate"]["needs"]

@@ -47,10 +47,21 @@ images:
 `dockerfile`, `stamp` (passes `GIT_SHA`), `findings` (a reason to accept fixable vulnerabilities) and `hold` (a reason why a person moves the pin; the bump only names the new digest) are optional.
 
 - **Pull request:** builds, tests and scans the images whose context or row changed.
-- **Push to main:** publishes the images whose source isn't in the registry yet, with SBOM, provenance and attestation, then pushes a branch `bump/images-<run>` that pins the new digests in every YAML and JSON file.
+- **Push to main:** publishes the images whose source isn't in the registry yet, with SBOM, provenance and a signed attestation (below), then pushes a branch `bump/images-<run>` that pins the new digests in every YAML and JSON file.
 - **`full: true`:** rebuilds everything without a cache. Call it on a schedule for security updates.
 
 The organization doesn't let workflows open pull requests. `tools/bump-pr.sh Xore-Inc/<repository>` opens one for the newest bump branch, by hand or from a timer.
+
+### Verify an image
+
+The digests published from `main` carry a signed build provenance attestation that names the repository, commit and workflow they were built from. Anyone can check one:
+
+```bash
+gh attestation verify oci://ghcr.io/xore-inc/<image>@sha256:<digest> \
+  --repo Xore-Inc/<module repository> --signer-repo Xore-Inc/apiary-build
+```
+
+A base image (`base-<name>`) is built here, so its `--repo` is `Xore-Inc/apiary-build`. The command exits non-zero for a digest that repository's workflows did not publish. The attestation covers the digest the push reported, which is the image index; the manifests under it have none of their own. The SBOM is part of that index, so the same signature covers it.
 
 ### `platform.json`
 

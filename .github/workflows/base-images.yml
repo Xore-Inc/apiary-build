@@ -188,6 +188,30 @@ jobs:
         with:
           name: base-${{ matrix.dir }}
           path: ${{ runner.temp }}/out/
+      - name: Record the digest for the attestation
+        if: github.event_name != 'pull_request'
+        env:
+          DIR: ${{ matrix.dir }}
+          IMAGE: ${{ matrix.image }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/attest"
+          printf '%s  %s\n' "${DIGEST#sha256:}" "$IMAGE" >"$RUNNER_TEMP/attest/base-$DIR.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name != 'pull_request'
+        with:
+          name: attest-base-${{ matrix.dir }}
+          path: ${{ runner.temp }}/attest/
+          overwrite: true
+
+  # Signed apart from the build: see reuse-attest.yml.
+  attest:
+    needs: [plan, build]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.build.result != 'skipped' }}
+    permissions:
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/reuse-attest.yml
 
   upstream:
     name: Push the new upstream and compiler digests
@@ -221,7 +245,7 @@ jobs:
 
   gate:
     name: Base images gate
-    needs: [plan, build, upstream]
+    needs: [plan, build, attest, upstream]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -229,6 +253,6 @@ jobs:
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "plan, build, upstream: $RESULTS"
+          echo "plan, build, attest, upstream: $RESULTS"
           case " $RESULTS " in *failure* | *cancelled*) exit 1 ;; esac
           [ "${RESULTS%% *}" = success ]
