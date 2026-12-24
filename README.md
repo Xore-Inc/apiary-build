@@ -47,7 +47,7 @@ images:
 `dockerfile`, `stamp` (passes `GIT_SHA`), `findings` (a reason to accept fixable vulnerabilities) and `hold` (a reason why a person moves the pin; the bump only names the new digest) are optional.
 
 - **Pull request:** builds, tests and scans the images whose context or row changed.
-- **Push to main:** publishes the images whose source isn't in the registry yet, with SBOM, provenance and a signed attestation (below), then pushes a branch `bump/images-<run>` that pins the new digests in every YAML and JSON file.
+- **Push to main** (and a schedule or manual run there, or on a `v*` tag; any other branch only builds)**:** publishes the images whose source isn't in the registry yet, with SBOM, provenance and a signed attestation (below), then pushes a branch `bump/images-<run>` that pins the new digests in every YAML and JSON file.
 - **`full: true`:** rebuilds everything without a cache. Call it on a schedule for security updates.
 
 The organization doesn't let workflows open pull requests. `tools/bump-pr.sh Xore-Inc/<repository>` opens one for the newest bump branch, by hand or from a timer.

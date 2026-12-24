@@ -32,6 +32,8 @@ jobs:
     outputs:
       count: ${{ steps.plan.outputs.count }}
       matrix: ${{ steps.plan.outputs.matrix }}
+      # Only main and release tags publish, as in reuse-attest.yml; any other run builds.
+      publish: ${{ github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,7 +85,7 @@ jobs:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        if: github.event_name != 'pull_request'
+        if: needs.plan.outputs.publish == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -120,7 +122,7 @@ jobs:
           fi
           "$trivy" image --quiet --scanners vuln --severity CRITICAL,HIGH --ignore-unfixed --exit-code "$code" "$IMAGE"
       - name: Publish what was tested
-        if: github.event_name != 'pull_request'
+        if: needs.plan.outputs.publish == 'true'
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -138,7 +140,7 @@ jobs:
           sbom: true
           provenance: mode=max
       - name: Record the digest for the attestation
-        if: github.event_name != 'pull_request'
+        if: needs.plan.outputs.publish == 'true'
         env:
           IMAGE: ${{ matrix.image }}
           REF: ${{ matrix.ref }}
@@ -147,7 +149,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/attest"
           printf '%s  %s\n' "${DIGEST#sha256:}" "$REF" >"$RUNNER_TEMP/attest/$IMAGE.sha256"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name != 'pull_request'
+        if: needs.plan.outputs.publish == 'true'
         with:
           name: attest-${{ matrix.image }}
           path: ${{ runner.temp }}/attest/
@@ -167,7 +169,7 @@ jobs:
     needs: [plan, build, attest]
     # After every push to main, not only after a build: a revert goes back to an image that
     # already exists. A digest whose attestation failed is not pinned.
-    if: always() && github.event_name != 'pull_request' && needs.plan.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.attest.result == 'success' || needs.attest.result == 'skipped')
+    if: always() && needs.plan.outputs.publish == 'true' && needs.plan.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') && (needs.attest.result == 'success' || needs.attest.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

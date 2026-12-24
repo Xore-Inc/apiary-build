@@ -41,3 +41,19 @@ def test_every_publisher_signs_what_it_published(file):
     assert any(name.startswith("attest-") for name in uploads)
     assert workflow["attest"]["uses"] == "./.github/workflows/reuse-attest.yml"
     assert "attest" in workflow["gate"]["needs"]
+
+
+def test_images_are_published_from_main_and_tags_only():
+    """The same condition as the signing: a run on another branch builds and stops there."""
+    images = yaml.safe_load((WORKFLOWS / "reuse-images.yml").read_text())["jobs"]
+    attest = yaml.safe_load((WORKFLOWS / "reuse-attest.yml").read_text())["jobs"]["attest"]
+    assert images["plan"]["outputs"]["publish"] == "${{ " + attest["if"] + " }}"
+    publishing = [
+        step
+        for step in images["build"]["steps"]
+        if step.get("with", {}).get("push") is True
+        or step.get("uses", "").startswith(("docker/login-action@", "actions/upload-artifact@"))
+    ]
+    assert len(publishing) == 3
+    assert {step["if"] for step in publishing} == {"needs.plan.outputs.publish == 'true'"}
+    assert "needs.plan.outputs.publish == 'true'" in images["bump"]["if"]
