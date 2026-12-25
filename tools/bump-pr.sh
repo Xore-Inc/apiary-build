@@ -38,12 +38,14 @@ open_newest() {
     printf '%s: would open %s: %s\n%s\n' "$repo" "$branch" "$title" "$body"
     return 0
   fi
-  pr=$(gh pr create -R "$repo" --base main --head "$branch" --label digest-bump \
-    --title "$title" --body "$body")
+  # No label here: adding one is a second event, which starts CI a second time and leaves a
+  # cancelled run on the pull request (#30).
+  pr=$(gh pr create -R "$repo" --base main --head "$branch" --title "$title" --body "$body")
   echo "$repo: $pr"
-  # One open bump per kind: the newest replaces the others.
-  gh pr list -R "$repo" --label digest-bump --state open --json url,headRefName \
-    --jq ".[] | select(.headRefName != \"$branch\") | select(.headRefName | startswith(\"bump/$kind-\")) | .url" |
+  # One open bump per kind: the newest replaces the others. Only branches of the repository
+  # itself count, never a fork's branch of the same name.
+  gh pr list -R "$repo" --state open --limit 200 --json url,headRefName,isCrossRepository \
+    --jq ".[] | select(.isCrossRepository | not) | select(.headRefName != \"$branch\") | select(.headRefName | startswith(\"bump/$kind-\")) | .url" |
     while read -r old; do
       gh pr close "$old" --delete-branch --comment "Replaced by $pr."
     done
