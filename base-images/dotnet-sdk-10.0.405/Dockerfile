@@ -5,7 +5,7 @@
 # ASP.NET projects and is not used by builds, so it is removed. dotnet-dev-certs,
 # -format, -user-secrets and -watch stay.
 # See docs/CI-CD.md, "Derived base images".
-FROM mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:5545bf4f5f5188257bfb050ddc66001bb2307f92d198d637108ffd9e397ec644
+FROM mcr.microsoft.com/dotnet/sdk:10.0.405@sha256:20ea3ff66cb468380b277c332b64cf816a385e44179a11f43fbd9385de4b0f60
 
 RUN apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get -y upgrade \
