@@ -111,10 +111,10 @@ images:
     name: mongo
     tag: "9.0"
     upstream: mongo:9.0
-  - dir: ollama-0.40.24
+  - dir: ollama-0.40.26
     name: ollama
-    tag: "0.40.24"
-    upstream: ollama/ollama:0.40.24
+    tag: "0.40.26"
+    upstream: ollama/ollama:0.40.26
   - dir: eclipse-temurin-27-jdk
     name: eclipse-temurin
     tag: "27-jdk"
