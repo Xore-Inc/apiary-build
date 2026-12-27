@@ -181,6 +181,8 @@ jobs:
           path: .apiary-build
           persist-credentials: false
       - name: No new dependency with a known advisory
+        # A private repository has no dependency review without a paid plan; the step only fails.
+        if: ${{ !github.event.repository.private }}
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: moderate
