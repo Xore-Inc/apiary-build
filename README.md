@@ -65,7 +65,7 @@ images:
 - **Push to main** (and a schedule or manual run there, or on a `v*` tag; any other branch only builds)**:** publishes the images whose source isn't in the registry yet, with SBOM, provenance and a signed attestation (below), then pushes a branch `bump/images-<run>` that pins the new digests in every YAML and JSON file.
 - **`full: true`:** rebuilds everything without a cache. Call it on a schedule for security updates.
 
-The organization doesn't let workflows open pull requests. `tools/bump-pr.sh Xore-Inc/<repository>` opens one for the newest bump branch, by hand or from a timer.
+The organization doesn't let workflows open pull requests. `tools/bump-pr.sh Xore-Inc/<repository>` opens one for the newest bump branch, by hand or from a timer, and deletes the `bump/images-*` branches older than the newest.
 
 ### Verify an image
 
