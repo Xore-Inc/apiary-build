@@ -115,6 +115,10 @@ This repository publishes these images since 24 December 2026; APIARY did before
 
 Each repository moves its own pins with `reuse-base-pins.yml`, on a schedule after that build. A pin moves only when the new image has another package or another recipe (Dockerfile without its digests) than the pinned one, so a plain rebuild restarts nothing. Its input `hold` names what a person moves: paths, such as the folder of a stack that must not restart by itself, or base images, such as `base-ollama`. The bump then only names the newer digests.
 
+## Bugs, ideas and questions
+
+Read [how to open an issue](https://github.com/Xore-Inc/.github/blob/main/HOW-TO-OPEN-AN-ISSUE.md) first. Only the team opens pull requests.
+
 ## History
 
 The first commits come from APIARY, where these files lived until December 2026. `APIARY-1234` in a commit message means issue or pull request 1234 there. Report security problems as described in [SECURITY.md](SECURITY.md).
