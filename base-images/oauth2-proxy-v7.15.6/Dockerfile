@@ -8,7 +8,7 @@
 # new oauth2-proxy release built with a fixed Go.
 FROM quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048 AS upstream
 
-FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:f8a78bed8dd70c18bfb7147d906a13b8089868a2a3241e5a8c6ee8e69044dc98 AS build
+FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:a6c280c8b8565cfc44e31460eb4ffe0c0148175389933d3489dfce949a0cc50c AS build
 ARG OAUTH2_PROXY_VERSION=v7.15.6
 RUN apk add --no-cache git \
     && git clone --depth 1 --branch "${OAUTH2_PROXY_VERSION}" https://github.com/oauth2-proxy/oauth2-proxy /src
