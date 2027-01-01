@@ -3,8 +3,9 @@
 # - the Red Hat fixes (curl, glibc, openssl, python, sqlite, ...) applied with microdnf;
 # - the node modules the gate flags are replaced in place with their fixed releases:
 #   cross-spawn 7.0.6 -> 7.1.1, dompurify 3.4.17 -> 3.5.0, minimatch 11.0.4 -> 11.0.7,
-#   ws 8.22.0 -> 8.23.0, tedious 20.0.0 -> 20.4.1, mysql2 3.24.3 -> 3.25.0,
-#   axios 1.20.0 -> 1.22.0 (same majors),
+#   ws 8.22.0 -> 8.23.4, tedious 20.0.0 -> 20.4.1, mysql2 3.24.3 -> 3.25.0,
+#   axios 1.20.0 -> 1.22.0, node-forge 1.4.3 -> 1.5.0,
+#   js-yaml 4.3.2 -> 4.3.3 (same majors),
 #   zod 4.6.5 -> 4.6.7, brace-expansion 2.1.7 -> 2.1.8 (and 1.1.21 -> 1.1.22 below del),
 #   tar 7.5.22 -> 8.1.8 (the 7.x line has no fix for most of its findings; tar 8 has no
 #   dependencies of its own), parse5 7.3.0 -> 8.1.1 and domutils 3.2.2 -> 4.1.2
@@ -42,6 +43,10 @@
 #   way Kibana's server code does, and compares with the answers of the upstream
 #   image; then a feed of nested items and a find() below deeply nested elements,
 #   the two fixed findings, which have to stay quick.
+# - it does the same for node-forge (apiary-build#41): the image has no other version of it,
+#   Kibana's PKCS#12 reader and its telemetry encryption (through node-jose) still work, and
+#   a PKCS#12 file with an excessive iteration count is refused. The keys for this are made
+#   in the throwaway stage and only mounted, so the image doesn't contain them.
 # The change is exercised against a live Elasticsearch (Kibana starts, answers its
 # status API and a saved-object request) before a re-pin merges. Review trigger: a
 # Kibana 9.6.1 or later that ships these modules fixed.
@@ -55,7 +60,7 @@ RUN apt-get update \
 # every spec in the loop is pinned to an exact version
 # hadolint ignore=DL3016
 RUN set -eu; \
-    for spec in cross-spawn@7.1.1 dompurify@3.5.0 minimatch@11.0.7 ws@8.23.0 tedious@20.4.1 mysql2@3.25.0 parse5@8.1.1 tar@8.1.8 axios@1.22.0 domutils@4.1.2 zod@4.6.7 brace-expansion@2.1.8; do \
+    for spec in cross-spawn@7.1.1 dompurify@3.5.0 minimatch@11.0.7 ws@8.23.4 tedious@20.4.1 mysql2@3.25.0 parse5@8.1.1 tar@8.1.8 axios@1.22.0 domutils@4.1.2 zod@4.6.7 brace-expansion@2.1.8 node-forge@1.5.0 js-yaml@4.3.3; do \
         name=${spec%@*}; \
         mkdir -p "/stage/$name"; cd "/stage/$name"; \
         npm install --omit=dev --ignore-scripts --no-audit --no-fund --no-package-lock --prefix . "$spec"; \
@@ -92,11 +97,23 @@ RUN set -eu; \
         'export function findOneChild(test, nodes) { return nodes.find(test); }' >>/out/domutils/dist/index.js; \
     NAMES="$names" node -e 'const d = require("/out/domutils"); const missing = process.env.NAMES.split(" ").filter((n) => typeof d[n] !== "function"); if (missing.length) { console.error("domutils still lacks " + missing.join(", ")); process.exit(1); }'; \
     tail -n 2 /out/domutils/dist/index.js
+# Test files for the node-forge check below: a CA, a certificate from it, and both in PKCS#12
+# files as OpenSSL writes them today, with the older 3DES, and with too many iterations.
+RUN set -eu; \
+    mkdir /p12; cd /p12; \
+    openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.crt -days 30 -subj /CN=test-ca; \
+    openssl req -newkey rsa:2048 -nodes -keyout kibana.key -out kibana.csr -subj /CN=test-kibana; \
+    openssl x509 -req -in kibana.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 30 -out kibana.crt; \
+    p12() { openssl pkcs12 -export -inkey kibana.key -in kibana.crt -certfile ca.crt -passout pass:test "$@"; }; \
+    p12 -out aes.p12; \
+    p12 -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 -out 3des.p12; \
+    p12 -iter 1000001 -out slow.p12; \
+    rm ca.key; chmod a+r ./*
 
 FROM upstream
 USER root
 RUN microdnf -y upgrade && microdnf clean all
-RUN for p in cross-spawn dompurify minimatch ws tedious mysql2 parse5 tar axios domutils zod brace-expansion; do rm -rf "/usr/share/kibana/node_modules/$p"; done
+RUN for p in cross-spawn dompurify minimatch ws tedious mysql2 parse5 tar axios domutils zod brace-expansion node-forge js-yaml; do rm -rf "/usr/share/kibana/node_modules/$p"; done
 COPY --from=modules --chown=root:root /out/ /usr/share/kibana/node_modules/
 COPY --from=modules --chown=root:root /out-del/ /usr/share/kibana/node_modules/del/node_modules/
 COPY --from=modules --chown=1000:0 --chmod=0775 /out-node /tmp/node
@@ -108,11 +125,11 @@ RUN cd /usr/share/kibana/node/default/bin \
     && rm -r /usr/share/kibana/node_modules/zod-to-json-schema/dist-test-v3 \
         /usr/share/kibana/node_modules/zod-to-json-schema/dist-test-v4
 RUN cd /usr/share/kibana/node_modules \
-    && chown -R root:root cross-spawn dompurify minimatch ws tedious mysql2 parse5 tar axios domutils zod brace-expansion \
-    && chmod -R go-w,a+rX cross-spawn dompurify minimatch ws tedious mysql2 parse5 tar axios domutils zod brace-expansion
+    && chown -R root:root cross-spawn dompurify minimatch ws tedious mysql2 parse5 tar axios domutils zod brace-expansion node-forge js-yaml \
+    && chmod -R go-w,a+rX cross-spawn dompurify minimatch ws tedious mysql2 parse5 tar axios domutils zod brace-expansion node-forge js-yaml
 USER 1000:0
-# The users of the replaced domutils and axios, called with Kibana's own node.
-RUN cd /usr/share/kibana && node/default/bin/node - <<'EOF'
+# The users of the replaced domutils, axios and node-forge, called with Kibana's own node.
+RUN --mount=type=bind,from=modules,source=/p12,target=/tmp/p12 cd /usr/share/kibana && node/default/bin/node - <<'EOF'
 // The users of the replaced domutils and axios, called the way Kibana's
 // server code calls them (cheerio.load, select, text, html), with the
 // answers the upstream image gives; then the two fixed behaviours.
@@ -210,4 +227,70 @@ for (const [name, run] of timed) {
   console.log(`${ms > LIMIT_MS || said.startsWith("threw") ? "FAIL" : "ok  "} ${name}: ${said} in ${ms} ms (limit ${LIMIT_MS})`);
 }
 if (failed) { console.error(`${failed} call(s) failed`); process.exit(1); }
+
+// node-forge: its version, and its users. A failed assertion ends the build.
+{
+  const { X509Certificate, createPrivateKey } = require("node:crypto");
+  const { readdirSync, readFileSync, realpathSync } = require("node:fs");
+  const { createRequire } = require("node:module");
+  const { join } = require("node:path");
+  const WANT = "1.5.0";
+  const root = "/usr/share/kibana/node_modules";
+  const from = (name) => createRequire(realpathSync(require.resolve(name)));
+
+  // Every copy in the image, also one inside another package.
+  const copies = [];
+  const walk = (dir) => {
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch (error) {
+      if (error.code === "EACCES") return;
+      throw error;
+    }
+    for (const entry of entries) {
+      const path = join(dir, entry.name);
+      if (entry.isDirectory()) walk(path);
+      else if (entry.isFile() && entry.name === "package.json") {
+        let found;
+        try { found = JSON.parse(readFileSync(path, "utf8")); } catch { continue; }
+        if (found?.name === "node-forge") copies.push(`${dir} ${found.version}`);
+      }
+    }
+  };
+  walk("/usr");
+  assert.deepEqual(copies, [`${root}/node-forge ${WANT}`]);
+  for (const user of ["@kbn/crypto", "node-jose"]) {
+    assert.equal(from(user).resolve("node-forge/lib/forge"), `${root}/node-forge/lib/forge.js`, user);
+  }
+  console.log(`ok   the only node-forge is ${WANT}`);
+
+  const { readPkcs12Keystore, readPkcs12Truststore } = require("@kbn/crypto");
+  const p12 = (name) => `/tmp/p12/${name}`;
+  const print = (pem) => new X509Certificate(pem).fingerprint256;
+  const der = (pem) => createPrivateKey(pem).export({ type: "pkcs8", format: "der" }).toString("hex");
+  const [ca, cert, key] = ["ca.crt", "kibana.crt", "kibana.key"].map((name) => readFileSync(p12(name), "utf8"));
+  for (const name of ["aes.p12", "3des.p12"]) {
+    const store = readPkcs12Keystore(p12(name), "test");
+    assert.deepEqual([print(store.cert), store.ca.map(print), der(store.key)], [print(cert), [print(ca)], der(key)]);
+    assert.deepEqual(readPkcs12Truststore(p12(name), "test").map(print), [print(ca)]);
+    assert.throws(() => readPkcs12Keystore(p12(name), "wrong"), /password/i);
+    console.log(`ok   ${name}: key, certificate and CA; a wrong password is refused`);
+  }
+  assert.throws(() => readPkcs12Keystore(p12("slow.p12"), "test"), /iteration count is greater/);
+  console.log("ok   slow.p12: refused");
+
+  (async () => {
+    const { createJWKManager, createRequestEncryptor, createRequestDecryptor } = require("@elastic/request-crypto");
+    const keys = await createJWKManager();
+    await keys.addKey("test");
+    const encryptor = await createRequestEncryptor(keys.getPublicJWKS());
+    const decryptor = await createRequestDecryptor(keys.getPrivateJWKS());
+    const text = { counted: 3, text: "one & two" };
+    assert.deepEqual(await decryptor.decrypt(await encryptor.encrypt("test", text)), text);
+    const { encryptTelemetry } = require(`${root}/@kbn/telemetry-collection-manager-plugin/server/encryption`);
+    assert.match(await encryptTelemetry(text, { useProdKey: true }), /^[\w-]{300,}$/);
+    const jwk = await require("node-jose").JWK.asKey(key, "pem");
+    assert.equal(jwk.toJSON().n, createPrivateKey(key).export({ format: "jwk" }).n);
+    console.log("ok   telemetry encryption and node-jose");
+  })().catch((error) => { console.error(error); process.exit(1); });
+}
 EOF
