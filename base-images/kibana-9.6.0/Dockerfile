@@ -3,8 +3,9 @@
 # - the Red Hat fixes (curl, glibc, openssl, python, sqlite, ...) applied with microdnf;
 # - the node modules the gate flags are replaced in place with their fixed releases:
 #   cross-spawn 7.0.6 -> 7.1.1, dompurify 3.4.17 -> 3.5.0, minimatch 11.0.4 -> 11.0.7,
-#   ws 8.22.0 -> 8.23.0, tedious 20.0.0 -> 20.4.1, mysql2 3.24.3 -> 3.25.0,
-#   axios 1.20.0 -> 1.22.0, node-forge 1.4.3 -> 1.5.0 (same majors),
+#   ws 8.22.0 -> 8.23.4, tedious 20.0.0 -> 20.4.1, mysql2 3.24.3 -> 3.25.0,
+#   axios 1.20.0 -> 1.22.0, node-forge 1.4.3 -> 1.5.0,
+#   js-yaml 4.3.2 -> 4.3.3 (same majors),
 #   zod 4.6.5 -> 4.6.7, brace-expansion 2.1.7 -> 2.1.8 (and 1.1.21 -> 1.1.22 below del),
 #   tar 7.5.22 -> 8.1.8 (the 7.x line has no fix for most of its findings; tar 8 has no
 #   dependencies of its own), parse5 7.3.0 -> 8.1.1 and domutils 3.2.2 -> 4.1.2
@@ -59,7 +60,7 @@ RUN apt-get update \
 # every spec in the loop is pinned to an exact version
 # hadolint ignore=DL3016
 RUN set -eu; \
-    for spec in cross-spawn@7.1.1 dompurify@3.5.0 minimatch@11.0.7 ws@8.23.0 tedious@20.4.1 mysql2@3.25.0 parse5@8.1.1 tar@8.1.8 axios@1.22.0 domutils@4.1.2 zod@4.6.7 brace-expansion@2.1.8 node-forge@1.5.0; do \
+    for spec in cross-spawn@7.1.1 dompurify@3.5.0 minimatch@11.0.7 ws@8.23.4 tedious@20.4.1 mysql2@3.25.0 parse5@8.1.1 tar@8.1.8 axios@1.22.0 domutils@4.1.2 zod@4.6.7 brace-expansion@2.1.8 node-forge@1.5.0 js-yaml@4.3.3; do \
         name=${spec%@*}; \
         mkdir -p "/stage/$name"; cd "/stage/$name"; \
         npm install --omit=dev --ignore-scripts --no-audit --no-fund --no-package-lock --prefix . "$spec"; \
@@ -112,7 +113,7 @@ RUN set -eu; \
 FROM upstream
 USER root
 RUN microdnf -y upgrade && microdnf clean all
-RUN for p in cross-spawn dompurify minimatch ws tedious mysql2 parse5 tar axios domutils zod brace-expansion node-forge; do rm -rf "/usr/share/kibana/node_modules/$p"; done
+RUN for p in cross-spawn dompurify minimatch ws tedious mysql2 parse5 tar axios domutils zod brace-expansion node-forge js-yaml; do rm -rf "/usr/share/kibana/node_modules/$p"; done
 COPY --from=modules --chown=root:root /out/ /usr/share/kibana/node_modules/
 COPY --from=modules --chown=root:root /out-del/ /usr/share/kibana/node_modules/del/node_modules/
 COPY --from=modules --chown=1000:0 --chmod=0775 /out-node /tmp/node
@@ -124,8 +125,8 @@ RUN cd /usr/share/kibana/node/default/bin \
     && rm -r /usr/share/kibana/node_modules/zod-to-json-schema/dist-test-v3 \
         /usr/share/kibana/node_modules/zod-to-json-schema/dist-test-v4
 RUN cd /usr/share/kibana/node_modules \
-    && chown -R root:root cross-spawn dompurify minimatch ws tedious mysql2 parse5 tar axios domutils zod brace-expansion node-forge \
-    && chmod -R go-w,a+rX cross-spawn dompurify minimatch ws tedious mysql2 parse5 tar axios domutils zod brace-expansion node-forge
+    && chown -R root:root cross-spawn dompurify minimatch ws tedious mysql2 parse5 tar axios domutils zod brace-expansion node-forge js-yaml \
+    && chmod -R go-w,a+rX cross-spawn dompurify minimatch ws tedious mysql2 parse5 tar axios domutils zod brace-expansion node-forge js-yaml
 USER 1000:0
 # The users of the replaced domutils, axios and node-forge, called with Kibana's own node.
 RUN --mount=type=bind,from=modules,source=/p12,target=/tmp/p12 cd /usr/share/kibana && node/default/bin/node - <<'EOF'
