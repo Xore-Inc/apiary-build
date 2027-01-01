@@ -13,7 +13,8 @@
 #   accept) and nothing at runtime uses npm: it is used once here, then removed.
 # - arkime's node_modules pin vulnerable cross-spawn (v6.9.3 ships 7.1.2, kept), net-snmp, thrift,
 #   basic-ftp, ws, vite, axios and undici (#5261). Updated in place (no package.json change, no
-#   install scripts), then the loaders arkime needs are required once as a
+#   install scripts). @databricks/sql asks for thrift ^0.23.0, which has a high finding (CVE-2026-55968); its
+#   private copy is removed so it uses the top-level 0.25.0. Then the loaders arkime needs are required once as a
 #   build-time smoke test. get-uri's private basic-ftp 5 copy is removed so it
 #   resolves the top-level 6.2.6 (ftp:// fetches only). node-gyp and its tar (build tool of re2, whose binary is
 #   already built) are removed with npm.
@@ -39,8 +40,10 @@ RUN set -eux; \
     cd /opt/arkime; \
     npm update --no-save --ignore-scripts --omit=dev --no-audit --no-fund brace-expansion picomatch basic-ftp; \
     npm install --no-save --ignore-scripts --omit=dev --no-audit --no-fund \
-        cross-spawn@7.1.2 net-snmp@3.29.3 thrift@0.25.0 basic-ftp@6.2.6 ws@5.2.8 vite@8 \
+        cross-spawn@7.1.2 net-snmp@3.29.3 thrift@0.25.0 basic-ftp@6.2.6 ws@5.2.10 vite@8 \
         axios@1.22.0 undici@8.14.1; \
+    rm -r node_modules/@databricks/sql/node_modules/thrift; \
+    node -e 'const { DBSQLClient } = require("@databricks/sql"); new DBSQLClient()'; \
     node -e 'for (const m of ["cross-spawn","net-snmp","thrift","basic-ftp","ws","vite","axios","undici","better-sqlite3","re2","express","@elastic/elasticsearch"]) require.resolve(m, {paths: ["/opt/arkime"]}); require("/opt/arkime/node_modules/re2"); require("/opt/arkime/node_modules/better-sqlite3")'; \
     rm -rf /opt/arkime/node_modules/get-uri/node_modules/basic-ftp \
         /opt/arkime/node_modules/node-gyp /opt/arkime/node_modules/tar \
