@@ -19,7 +19,7 @@
 #   already built) are removed with npm.
 FROM ghcr.io/arkime/arkime/arkime:v6.9.3@sha256:bb3b51700c62c372e1b59e849be3f2a8e9dd3fc7a0943aee29d1724a64590b3e AS upstream
 
-FROM ghcr.io/xore-inc/base-golang:1.27-trixie@sha256:0b10e2948815f16be19fba62138f958d48d3fbfaa76e0aca70aedfdbe5e66ce6 AS geoipupdate
+FROM ghcr.io/xore-inc/base-golang:1.27-trixie@sha256:a30cf9bd4d943a6986b3d4eeb03c86d3042011eb183d8c8c84203af31751fdb8 AS geoipupdate
 ARG GEOIPUPDATE_VERSION=v7.1.1
 ENV CGO_ENABLED=0 GOFLAGS=-trimpath PATH=/go/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN go install -ldflags "-s -w" "github.com/maxmind/geoipupdate/v7/cmd/geoipupdate@${GEOIPUPDATE_VERSION}"
