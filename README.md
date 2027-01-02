@@ -84,8 +84,10 @@ What the platform must know about a module: stacks, ports, subnets, images and c
 
 ```bash
 tools/platform_file.py build --repo apiary-sensors --write   # in the module repository
-tools/platform_file.py check */platform.json                 # in APIARY: no port or subnet twice
+tools/platform_file.py check */platform.json --nodes modules/nodes.json   # in APIARY: no port or subnet twice
 ```
+
+The `node` of a port is a host name, a label (`sensor=true`), several rules a host has to meet together (`gpu=true & zone=b`), or empty for a service that may run anywhere. A port the swarm publishes itself (no `mode: host`) is open on every host, so its `node` is empty too. Two stacks may use one port only if they are certain to be on different hosts. `--nodes` says which hosts carry a label, `{"sensor=true": ["host-a"]}`; a label it doesn't list counts as "could be the same host", and the message names it.
 
 A `stack.yml` outside `stacks/<name>/` names its stack with a top-level `x-apiary-stack: <name>`.
 
