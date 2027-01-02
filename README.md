@@ -113,7 +113,7 @@ The gates run these on every module, each on the tracked files; each script expl
 
 This repository publishes these images since 24 December 2026; APIARY did before. The repository variable `PUBLISH_BASE_IMAGES=true` switches it on; without it, the workflow only plans and tests.
 
-Each repository moves its own pins with `reuse-base-pins.yml`, on a schedule after that build. A pin moves only when the new image has another package or another recipe (Dockerfile without its digests) than the pinned one, so a plain rebuild restarts nothing. Its input `hold` names what a person moves: paths, such as the folder of a stack that must not restart by itself, or base images, such as `base-ollama`. The bump then only names the newer digests.
+Each repository moves its own pins with `reuse-base-pins.yml`, on a schedule after that build. A pin moves only when the new image has another package, another recipe (Dockerfile without its digests) or other start settings (entry point, command, user, environment, ports, working directory, volumes, stop signal, health check) than the pinned one, so a plain rebuild restarts nothing. The bump names every image that starts differently, with the names of those settings. A repeated run updates its own bump branch or leaves it (`tools/push-bump.sh`). Its input `hold` names what a person moves: paths, such as the folder of a stack that must not restart by itself, or base images, such as `base-ollama`. The bump then only names the newer digests.
 
 ## Bugs, ideas and questions
 

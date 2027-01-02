@@ -147,3 +147,11 @@ images:
     name: keycloak
     tag: "26.8.4"
     upstream: quay.io/keycloak/keycloak:26.8.4
+  - dir: registry-3.1.4
+    name: registry
+    tag: "3.1.4"
+    upstream: registry:3.1.4
+  - dir: alertmanager-v0.35.1
+    name: alertmanager
+    tag: "v0.35.1"
+    upstream: quay.io/prometheus/alertmanager:v0.35.1
