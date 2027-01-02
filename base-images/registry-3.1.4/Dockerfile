@@ -7,9 +7,13 @@
 FROM registry:3.1.4@sha256:638d463b27fba27db23aede408d3460dbf887a5062d5035d05cfeea5505df1e7 AS upstream
 
 FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:a6c280c8b8565cfc44e31460eb4ffe0c0148175389933d3489dfce949a0cc50c AS build
+# The commit the tag above names (annotated tag: the ^{} line of git ls-remote --tags). Update it
+# together with the version; the clone below fails when the tag has moved to another commit.
 ARG REGISTRY_VERSION=v3.1.4
+ARG REGISTRY_COMMIT=fc2200e74c2adf7378c96147770e1c13f1fb286f
 RUN apk add --no-cache git \
-    && git clone --depth 1 --branch "${REGISTRY_VERSION}" https://github.com/distribution/distribution /src
+    && git clone --depth 1 --branch "${REGISTRY_VERSION}" https://github.com/distribution/distribution /src \
+    && [ "$(git -C /src rev-parse HEAD)" = "${REGISTRY_COMMIT}" ]
 WORKDIR /src
 RUN go get golang.org/x/net@v0.65.0 \
     && go mod tidy \
