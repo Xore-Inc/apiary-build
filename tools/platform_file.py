@@ -44,16 +44,56 @@ def stack_files() -> list[str]:
     )
 
 
+ALL_OF = " & "
+
+
 def node(constraints: list[str]) -> str:
-    """Where a service runs: a host name, a label such as `sensor=true`, or "" for anywhere."""
-    found = ""
+    """Where a service runs: a host name, a label such as `sensor=true`, or "" for anywhere.
+
+    Several rules that name no single host are joined, in an order of their own: a service has to
+    meet all of them, and the last one alone would not say that.
+    """
+    hosts, rest = set(), set()
     for rule in constraints:
-        left, _, right = (part.strip() for part in rule.partition("=="))
-        if left == "node.hostname":
-            return right
-        if left.startswith("node.labels."):
-            found = f"{left.removeprefix('node.labels.')}={right}"
-    return found
+        m = re.fullmatch(r"\s*(\S+?)\s*(==|!=)\s*(.*?)\s*", rule)
+        left, sign, right = m.groups() if m else (rule.strip(), "==", "")
+        if (left, sign) == ("node.hostname", "=="):
+            hosts.add(right)
+        else:
+            name = left.removeprefix("node.labels.")
+            rest.add(f"{name}{'=' if sign == '==' else '!='}{right}")
+    return hosts.pop() if len(hosts) == 1 else ALL_OF.join(sorted(hosts | rest))
+
+
+def placement(where: str, nodes: dict[str, list[str]]) -> tuple[set[str] | None, str]:
+    """(the hosts it can only be on, what is not known about them).
+
+    A part with "=" is a rule, and only `nodes` says which hosts meet it; any other part is a
+    host name. One known part is a limit even when another is unknown. None means no limit.
+    """
+    limit: set[str] | None = None
+    unknown = []
+    for part in where.split(ALL_OF) if where else []:
+        if "=" in part and not nodes.get(part):
+            unknown.append(part)
+            continue
+        here = set(nodes[part]) if "=" in part else {part}
+        limit = here if limit is None else limit & here
+    if not where:
+        return None, "a service without placement can be on any host"
+    if limit is not None and not limit:
+        return None, f"no host meets {where!r}"
+    return limit, f"no hosts are known for {', '.join(map(repr, unknown))}" if unknown else ""
+
+
+def same_host(one: str, other: str, nodes: dict[str, list[str]]) -> str | None:
+    """Why two services could get the same host; None only if that is ruled out."""
+    (a, why_a), (b, why_b) = placement(one, nodes), placement(other, nodes)
+    if a is not None and b is not None and not a & b:
+        return None
+    if reasons := [why for why in dict.fromkeys((why_a, why_b)) if why]:
+        return f"could be the same host: {'; '.join(reasons)}"
+    return f"both on {', '.join(sorted((a or set()) & (b or set())))}"
 
 
 def derive(repo: str, root: Path = Path(".")) -> dict:
@@ -70,12 +110,14 @@ def derive(repo: str, root: Path = Path(".")) -> dict:
             if spec.get("image"):
                 images.setdefault(spec["image"], set()).add(name)
             deploy = spec.get("deploy") or {}
-            where = node((deploy.get("placement") or {}).get("constraints") or [])
+            placed = node((deploy.get("placement") or {}).get("constraints") or [])
             for port in spec.get("ports") or []:
                 if not isinstance(port, dict):
                     sys.exit(f"{path}: {service}: write ports in the long form")
                 if not re.fullmatch(r"\d+", str(port["published"])):
                     sys.exit(f"{path}: {service}: port {port['published']} is not a number")
+                # Without `mode: host` the swarm opens the port on every node.
+                where = placed if port.get("mode") == "host" else ""
                 doc["ports"].append(
                     {
                         "stack": name,
@@ -141,13 +183,14 @@ def problems(docs: list[dict], nodes: dict[str, list[str]] | None = None) -> lis
             stacks.add(row["name"])
         for row in doc["ports"]:
             key, who = f"{row['port']}/{row['proto']}", f"{repo}:{row['stack']}"
-            here = set((nodes or {}).get(row["node"], [row["node"]]))
             for other, owner, there in ports:
-                # The same port is fine only on two hosts that are both known by name.
-                known = nodes is not None and "" not in here | there
-                if other == key and owner != who and (here & there or not known):
-                    out.append(f"host port {key} is used by {owner} and {who}")
-            ports.append((key, who, here))
+                if (
+                    other == key
+                    and owner != who
+                    and (why := same_host(there, row["node"], nodes or {}))
+                ):
+                    out.append(f"host port {key} is used by {owner} and {who} ({why})")
+            ports.append((key, who, row["node"]))
             if row.get("public_port"):
                 public = f"{row['public_port']}/{row.get('public_proto', row['proto'])}"
                 once("public port", public, who)

@@ -1,4 +1,5 @@
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -108,7 +109,7 @@ def test_base_moves_every_pinned_base_image(repo, monkeypatch):
     repo(files())
     monkeypatch.setattr(sys, "argv", ["images.py", "base"])
     monkeypatch.setattr(images, "digest_of", lambda ref: NEW if ref == BASE else None)
-    monkeypatch.setattr(images, "brings_nothing", lambda *_: False)
+    monkeypatch.setattr(images, "brings", lambda *_: ([], True))
     images.main()
     assert Path("a/image/Dockerfile").read_text() == f"FROM {BASE}@{NEW}\n"
     assert OLD in Path("a/stack.yml").read_text()
@@ -136,7 +137,7 @@ def test_a_held_image_is_named_and_not_moved(repo, monkeypatch, tmp_path_factory
     )
 
     monkeypatch.setattr(images, "digest_of", lambda ref: NEW)
-    monkeypatch.setattr(images, "brings_nothing", lambda *_: False)
+    monkeypatch.setattr(images, "brings", lambda *_: ([], True))
     monkeypatch.setattr(sys, "argv", ["images.py", "base", "--hold", "k/"])
     images.main()
     assert Path("a/image/Dockerfile").read_text() == f"FROM {BASE}@{NEW}\n"
@@ -154,7 +155,7 @@ def test_a_base_image_on_hold_stays_wherever_it_is_pinned(repo, monkeypatch, tmp
     kept = f"ghcr.io/xore-inc/base-ollama:0.40@{OLD}"
     repo(files(**{"x/stack.yml": f"image: {kept}\n", "y/stack.yml": f"image: {kept}\n"}))
     monkeypatch.setattr(images, "digest_of", lambda ref: NEW)
-    monkeypatch.setattr(images, "brings_nothing", lambda *_: False)
+    monkeypatch.setattr(images, "brings", lambda *_: ([], True))
     monkeypatch.setattr(sys, "argv", ["images.py", "base", "--hold", "base-ollama"])
     images.main()
     assert BASE + "@" + NEW in Path("a/image/Dockerfile").read_text()
@@ -194,3 +195,67 @@ def test_a_plain_rebuild_moves_no_base_pin(repo, monkeypatch, was, now, same_pac
     monkeypatch.setattr(sys, "argv", ["images.py", "base"])
     images.main()
     assert (NEW in Path("a/image/Dockerfile").read_text()) is moves
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "name"),
+    [
+        ("Cmd", ["serve", "--other"], "command"),
+        ("Entrypoint", ["/new.sh"], "entry point"),
+        ("User", "nobody", "user"),
+        ("Env", ["PATH=/bin", "DEBUG=1"], "environment"),
+        ("ExposedPorts", {"81/tcp": {}}, "ports"),
+        ("WorkingDir", "/srv", "working directory"),
+        ("Healthcheck", {"Test": ["CMD", "true"]}, "health check"),
+        ("Shell", ["/bin/ash", "-c"], "Shell"),
+    ],
+)
+def test_other_start_settings_move_the_pin_and_are_named(
+    repo, monkeypatch, capsys, tmp_path_factory, key, value, name
+):
+    """Same recipe, same packages: a parent that now starts differently still counts."""
+    temp = tmp_path_factory.mktemp("runner")
+    monkeypatch.setenv("RUNNER_TEMP", str(temp))
+    repo(files())
+    before = {"Env": ["PATH=/bin"], "Cmd": ["serve"], "Labels": {images.RECIPE: "a"}}
+    after = {**before, key: value}
+    monkeypatch.setattr(images, "digest_of", lambda ref: NEW)
+    monkeypatch.setattr(images, "config", lambda ref: before if OLD in ref else after)
+    monkeypatch.setattr(images.packages, "scan", lambda ref: {"apk: musl": ["1"]})
+    monkeypatch.setattr(sys, "argv", ["images.py", "base"])
+    images.main()
+    assert NEW in Path("a/image/Dockerfile").read_text()
+    line = f"Starts differently, read before the deploy: {BASE}: {name}\n"
+    assert (temp / "settings.txt").read_text() == line
+    assert line in capsys.readouterr().out
+    # The names only: a setting's value can be long and says nothing here.
+    assert "--other" not in line and "DEBUG" not in line
+
+
+def test_a_held_image_that_starts_differently_is_named_and_stays(
+    repo, monkeypatch, tmp_path_factory
+):
+    temp = tmp_path_factory.mktemp("runner")
+    monkeypatch.setenv("RUNNER_TEMP", str(temp))
+    repo(files())
+    monkeypatch.setattr(images, "digest_of", lambda ref: NEW)
+    monkeypatch.setattr(images, "config", lambda ref: {"User": "a" if OLD in ref else "b"})
+    monkeypatch.setattr(sys, "argv", ["images.py", "base", "--hold", "base-alpine"])
+    images.main()
+    assert OLD in Path("a/image/Dockerfile").read_text()
+    assert "user" in (temp / "settings.txt").read_text()
+    assert "base-alpine:3.25, newest is" in (temp / "held.txt").read_text()
+
+
+def test_the_config_is_read_as_built_and_a_new_build_time_is_no_change(monkeypatch):
+    def skopeo(args, **_):
+        assert "--raw" in args and "--config" in args
+        created = "2026-01-01" if OLD in args[-1] else "2026-02-02"
+        config = {"Healthcheck": {"Test": ["CMD", "true"]}, "Labels": {"built": created}}
+        text = json.dumps({"created": created, "config": config})
+        return subprocess.CompletedProcess(args, 0, text, "")
+
+    monkeypatch.setattr(images.subprocess, "run", skopeo)
+    was, now = images.config(f"x@{OLD}"), images.config(f"x@{NEW}")
+    assert "Healthcheck" in was
+    assert images.changed_settings(was, now) == []

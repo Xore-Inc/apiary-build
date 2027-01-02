@@ -84,8 +84,10 @@ What the platform must know about a module: stacks, ports, subnets, images and c
 
 ```bash
 tools/platform_file.py build --repo apiary-sensors --write   # in the module repository
-tools/platform_file.py check */platform.json                 # in APIARY: no port or subnet twice
+tools/platform_file.py check */platform.json --nodes modules/nodes.json   # in APIARY: no port or subnet twice
 ```
+
+The `node` of a port is a host name, a label (`sensor=true`), several rules a host has to meet together (`gpu=true & zone=b`), or empty for a service that may run anywhere. A port the swarm publishes itself (no `mode: host`) is open on every host, so its `node` is empty too. Two stacks may use one port only if they are certain to be on different hosts. `--nodes` says which hosts carry a label, `{"sensor=true": ["host-a"]}`; a label it doesn't list counts as "could be the same host", and the message names it.
 
 A `stack.yml` outside `stacks/<name>/` names its stack with a top-level `x-apiary-stack: <name>`.
 
@@ -113,7 +115,7 @@ The gates run these on every module, each on the tracked files; each script expl
 
 This repository publishes these images since 24 December 2026; APIARY did before. The repository variable `PUBLISH_BASE_IMAGES=true` switches it on; without it, the workflow only plans and tests.
 
-Each repository moves its own pins with `reuse-base-pins.yml`, on a schedule after that build. A pin moves only when the new image has another package or another recipe (Dockerfile without its digests) than the pinned one, so a plain rebuild restarts nothing. Its input `hold` names what a person moves: paths, such as the folder of a stack that must not restart by itself, or base images, such as `base-ollama`. The bump then only names the newer digests.
+Each repository moves its own pins with `reuse-base-pins.yml`, on a schedule after that build. A pin moves only when the new image has another package, another recipe (Dockerfile without its digests) or other start settings (entry point, command, user, environment, ports, working directory, volumes, stop signal, health check) than the pinned one, so a plain rebuild restarts nothing. The bump names every image that starts differently, with the names of those settings. A repeated run updates its own bump branch or leaves it (`tools/push-bump.sh`). Its input `hold` names what a person moves: paths, such as the folder of a stack that must not restart by itself, or base images, such as `base-ollama`. The bump then only names the newer digests.
 
 ## Bugs, ideas and questions
 

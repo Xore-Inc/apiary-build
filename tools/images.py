@@ -15,8 +15,9 @@
   plan     the rows to build, as a JSON matrix
   collect  the published digest of every row, as JSON
   pin      write digests into every tracked YAML and JSON file that pins them
-  base     move the pins of the base images whose tag brings something: another package, or a
-           Dockerfile that changed. A plain rebuild leaves the pin where it is.
+  base     move the pins of the base images whose tag brings something: another package, a
+           Dockerfile that changed, or other start settings (user, command, ...), which the text
+           of the bump then names. A plain rebuild leaves the pin where it is.
 
 An image is named by its source: `src-<hash>` covers every tracked file of the build context
 and the row itself. When the registry already has that tag, nothing has changed and nothing is
@@ -238,25 +239,65 @@ def pin(args) -> int:
     return 0
 
 
+# What an image says about how it starts, as its config names it. Everything else in the config
+# is compared too, under its own name, except what only describes the build.
+SETTINGS = {
+    "Entrypoint": "entry point",
+    "Cmd": "command",
+    "User": "user",
+    "Env": "environment",
+    "ExposedPorts": "ports",
+    "WorkingDir": "working directory",
+    "Volumes": "volumes",
+    "StopSignal": "stop signal",
+    "Healthcheck": "health check",
+}
+BUILD_ONLY = {"Labels", "Image", "ArgsEscaped", "Hostname", "Domainname", "AttachStdin"}
+BUILD_ONLY |= {"AttachStdout", "AttachStderr", "Tty", "OpenStdin", "StdinOnce"}
+
+
 def config(ref: str) -> dict:
+    # --raw: the converted form drops what OCI does not define, the health check among it.
     run = subprocess.run(
-        ["skopeo", "inspect", "--config", f"docker://{ref}"], capture_output=True, text=True
+        ["skopeo", "inspect", "--config", "--raw", f"docker://{ref}"],
+        capture_output=True,
+        text=True,
     )
     if run.returncode:
         sys.exit(f"cannot inspect {ref}: {run.stderr.strip()[-300:]}")
     return json.loads(run.stdout).get("config") or {}
 
 
-def brings_nothing(name: str, old: str, new: str) -> bool:
-    """Same recipe, same packages: only the digest is new.
+def changed_settings(was: dict, now: dict) -> list[str]:
+    """The names of the start settings that differ; never their values."""
+    return sorted(
+        SETTINGS.get(key, key)
+        for key in (was.keys() | now.keys()) - BUILD_ONLY
+        if (was.get(key) or None) != (now.get(key) or None)
+    )
 
-    Images from before the recipe label are compared by their settings (user, command, ...).
+
+def brings(name: str, old: str, new: str) -> tuple[list[str], bool]:
+    """(start settings that differ, whether anything does): settings, recipe or packages.
+
+    The recipe label leaves out the digests of the parent images, so a parent's new start
+    command shows only in the settings. An image from before the label has no recipe to compare.
     """
     before, after = f"{name}@{old}", f"{name}@{new}"
     was, now = config(before), config(after)
-    label, new_label = ((c.pop("Labels", None) or {}).get(RECIPE) for c in (was, now))
-    same = label == new_label if label and new_label else was == now
-    return same and not packages.changed(packages.scan(before), packages.scan(after))
+    label, new_label = ((c.get("Labels") or {}).get(RECIPE) for c in (was, now))
+    settings = changed_settings(was, now)
+    if settings or (label and new_label and label != new_label):
+        return settings, True
+    return [], bool(packages.changed(packages.scan(before), packages.scan(after)))
+
+
+def report_settings(lines: list[str]) -> None:
+    """Name every image that now starts differently, on stdout and in the text of the bump."""
+    if lines:
+        print("\n".join(lines))
+        if os.environ.get("RUNNER_TEMP"):
+            (Path(os.environ["RUNNER_TEMP"]) / "settings.txt").write_text("\n".join(lines) + "\n")
 
 
 def base(args) -> int:
@@ -269,13 +310,23 @@ def base(args) -> int:
     current = {ref: digest_of(ref) for ref in sorted(set(pins.values()))}
     for ref in [r for r, d in current.items() if d is None]:
         sys.exit(f"{ref} is pinned here but no longer published")
-    keep = set()
+    keep, starts_differently, seen = set(), set(), {}
     for text, ref in sorted(pins.items()):
         old = text.split("@")[1]
-        if old != current[ref] and brings_nothing(ref.rsplit(":", 1)[0], old, current[ref]):
-            print(f"{ref}: rebuilt, but the packages are the same. The pin {old[:19]} stays.")
+        if old == current[ref]:
+            continue
+        if (ref, old) not in seen:
+            seen[ref, old] = brings(ref.rsplit(":", 1)[0], old, current[ref])
+        settings, anything = seen[ref, old]
+        if not anything:
+            print(f"{ref}: rebuilt, but nothing in it differs. The pin {old[:19]} stays.")
             keep.add(text)
+        elif settings:
+            starts_differently.add(
+                f"Starts differently, read before the deploy: {ref}: {', '.join(settings)}"
+            )
     keep = frozenset(keep)
+    report_settings(sorted(starts_differently))
     named = {h for h in args.hold.split() if h.startswith("base-")}
     hold = tuple(h for h in args.hold.split() if h not in named)
     for prefix in hold:
