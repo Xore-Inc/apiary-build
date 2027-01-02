@@ -35,10 +35,9 @@ the same way the coverage gap it closes did.
 
 Swarm stack files (`swarm/stacks/<name>/stack.yml`) are read since #3956
 removed the Compose copies, which had been the only consumers of many derived
-bases this script knew. Counted there: the derived `base-*` images and
-STACK_UPSTREAM, the upstream images the copies had covered. The other upstream
-images in the stacks follow with #5121. Images this repository builds itself
-are scanned by the workflow that builds them.
+bases this script knew. Every image a stack file names is counted, without a
+list of names (APIARY-5121), except the images built from source
+(`ghcr.io/xore-inc/honeypot-*`), which the workflow that builds them scans.
 
 One directory is excluded from the compose walk: `**/honeyfs/**`. That is
 cowrie's fake filesystem, served to attackers as bait -- its
@@ -228,8 +227,8 @@ def compose_pulled_images(text: str) -> set[str]:
     return images
 
 
-# Upstream images in stack files that are measured; see the module docstring.
-STACK_UPSTREAM = ("busybox:", "willfarrell/autoheal")
+# Our images built from source: scanned by the workflow that builds them.
+BUILT_PREFIX = "ghcr.io/xore-inc/honeypot-"
 
 
 def collect_images(rev: str | None = None) -> set[str]:
@@ -244,8 +243,8 @@ def collect_images(rev: str | None = None) -> set[str]:
             all_images |= compose_pulled_images(text)
     for rel in tracked_stack_files(paths):
         if (text := read_tracked(rel, rev)) is not None:
-            counted = ("ghcr.io/xore-inc/base-", *STACK_UPSTREAM)
-            all_images |= {r for r in compose_pulled_images(text) if r.startswith(counted)}
+            pulled = compose_pulled_images(text)
+            all_images |= {r for r in pulled if not r.startswith(BUILT_PREFIX)}
     return all_images
 
 
