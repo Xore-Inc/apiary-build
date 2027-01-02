@@ -4,7 +4,7 @@
 # with the build tag and version strings of upstream's Dockerfile; it replaces
 # /bin/registry. Review trigger: a new registry release built with both.
 
-FROM registry:3.1.4@sha256:638d463b27fba27db23aede408d3460dbf887a5062d5035d05cfeea5505df1e7 AS upstream
+FROM registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a AS upstream
 
 FROM ghcr.io/xore-inc/base-golang:1.27-alpine@sha256:a6c280c8b8565cfc44e31460eb4ffe0c0148175389933d3489dfce949a0cc50c AS build
 # The commit the tag above names (annotated tag: the ^{} line of git ls-remote --tags). Update it
